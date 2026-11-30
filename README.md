@@ -156,6 +156,27 @@ cd plugins\jime\narrator; ..\..\..\.venv\Scripts\python.exe -m unittest; cd ..\.
 - The scratch files in `plugins/jime/downloads/anim_test/` (e.g. `tune_light.py`) still look for Godot in the old, pre-plugin layout.
 - The `source.image` field of `plugins/jime/data/3d/layout_*.json` holds an old absolute path. Nothing reads it.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+Only the installer (`ParaFactor-Board-Setup-<version>.exe`) is signed. It is built from this repository by the `release` workflow on a GitHub-hosted runner (see Updates and releases), and every signing request is approved by hand.
+
+- Committers and reviewers: [members of Parafactor-Board](https://github.com/orgs/Parafactor-Board/people)
+- Approvers: [owners of Parafactor-Board](https://github.com/orgs/Parafactor-Board/people?query=role%3Aowner)
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with one exception: at startup the launcher asks the public GitHub API (`api.github.com`, without any account or identifier) for the latest releases of the launcher and the installed plugins. Set `"check_updates": false` in `config.json` to turn this off.
+
+Everything else happens only on request:
+
+- the first start installs Python 3.12 (winget or python.org) and the packages of `core/requirements.txt` (PyPI), after asking;
+- "Update now", "Install games…" and a plugin's update button download from GitHub;
+- before a plugin action, the packages of the plugin's `requirements.txt` are installed from PyPI.
+
+Plugins are separate programs in their own repositories, with their own privacy notes (for example, the JiME plugin sends text to the speech service the user chooses).
+
 ## License
 
 ParaFactor Board is free software under the [GNU General Public License v3.0](LICENSE). The plugins live in their own repositories with their own licenses.

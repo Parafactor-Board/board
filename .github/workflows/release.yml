@@ -26,6 +26,7 @@ jobs:
         run: |
           git fetch --force origin "refs/tags/${env:VERSION}:refs/tags/${env:VERSION}"
           git tag -l --format='%(contents)' $env:VERSION | Set-Content notes.txt -Encoding utf8
+          Add-Content notes.txt -Encoding utf8 "`n[Code signing policy](https://github.com/Parafactor-Board/board#code-signing-policy) · [Privacy](https://github.com/Parafactor-Board/board#privacy)"
 
       - name: Zip (git archive of the tag, the updater's asset)
         shell: pwsh

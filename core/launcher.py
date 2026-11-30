@@ -80,7 +80,8 @@ class Launcher:
         root.minsize(560, 380)
         root.bind("<F5>", lambda e: self.refresh())
         self.build()
-        root.after(500, self.check_updates)
+        if self.cfg.get("check_updates", True):   # the only network access the launcher makes on its own
+            root.after(500, self.check_updates)
 
     def build(self):
         for w in self.root.winfo_children():

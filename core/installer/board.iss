@@ -30,6 +30,13 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=Parafactor-Board
 AppPublisherURL=https://github.com/Parafactor-Board
+; file metadata of the setup exe: SignPath requires the product name and the same product version in every signed file
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoDescription={#AppName} Setup
+VersionInfoCompany=Parafactor-Board
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto

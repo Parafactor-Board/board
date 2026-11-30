@@ -45,7 +45,7 @@ MANIFEST = "plugin.json"
 RUNNABLE = {".ps1", ".py", ".cmd", ".bat", ".exe"}
 DEFAULT_CONFIG = {"name": "ParaFactor Board", "logo": "assets/logo.png", "language": "hu", "appearance": "dark",
                   "update_repo": "Parafactor-Board/board", "plugin_org": "Parafactor-Board",
-                  "plugin_topic": "parafactor-plugin"}
+                  "plugin_topic": "parafactor-plugin", "check_updates": True}
 STATES = ("ok", "warn", "error")
 STATUS_TIMEOUT = 30
 
