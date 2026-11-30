@@ -39,8 +39,7 @@ foreach ($name in @($repos.Keys)) {
         Write-Host "  nincs uj valtozas"
     }
 
-    $remote = git -C $dir remote get-url origin 2>$null
-    if (-not $remote) {
+    if (@(git -C $dir remote) -notcontains "origin") {
         if (-not $Org) {
             Write-Host "  nincs GitHub-tarolo; elso alkalommal: .\github.ps1 $name -Org <szervezet>" -ForegroundColor Yellow
             continue
@@ -49,10 +48,11 @@ foreach ($name in @($repos.Keys)) {
         if ($LASTEXITCODE -ne 0) { throw "$name`: a tarolo letrehozasa nem sikerult" }
     }
 
-    $ahead = git -C $dir rev-list --count "@{u}..HEAD" 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    $branch = git -C $dir branch --show-current
+    $upstream = git -C $dir for-each-ref --format="%(upstream:short)" "refs/heads/$branch"
+    if (-not $upstream) {
         git -C $dir push -q -u origin HEAD
-    } elseif ([int]$ahead -gt 0) {
+    } elseif ([int](git -C $dir rev-list --count "$upstream..HEAD") -gt 0) {
         git -C $dir push -q
     } else {
         Write-Host "  a GitHubon mar a legujabb van"
