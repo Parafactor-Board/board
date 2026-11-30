@@ -1,99 +1,99 @@
 # ParaFactor Board
 
-Indítóprogram társasjáték-kiegészítőkhöz. Felül a logó, alatta a telepített játékok. Minden játék egy plugin a `plugins/` mappában. Az első plugin a Gyűrűk Ura – Utazások Középföldén (`plugins/jime/`, leírása: `plugins/jime/README-3D.md`).
+A launcher for board game companion apps. The window shows the logo on top and the installed games below. Every game is a plugin in the `plugins/` folder. The first plugin is *The Lord of the Rings: Journeys in Middle-earth* ([Parafactor-Board/jime](https://github.com/Parafactor-Board/jime), installed as `plugins/jime/`).
 
-Az ablak címe a `core/config.json` `name` mezőjéből jön. Logó: a `core/config.json` `logo` mezője (alapból `core/assets/logo.png`). Ha a fájl nincs meg, a név jelenik meg felirattal. Megjelenés: az `appearance` mező (`dark`, `light` vagy `system`).
+The window title comes from the `name` field of `core/config.json`. Logo: the `logo` field (default `core/assets/logo.png`); if the file is missing, the name is shown as text. Appearance: the `appearance` field (`dark`, `light` or `system`).
 
-Az indító és a JiME Útitárs ablaka CustomTkinterrel készül; a közös `.venv`-be telepíteni kell: `.venv\Scripts\python.exe -m pip install customtkinter`.
+The launcher and the JiME Companion window use CustomTkinter; install it into the shared `.venv`: `.venv\Scripts\python.exe -m pip install customtkinter`.
 
-## Indítás
+## Running
 
-Dupla kattintás a `ParaFactor Board.exe`-n (parancsikon is készíthető róla). Kézzel:
+Double-click `ParaFactor Board.exe` (you can make a shortcut to it). Manually:
 
 ```powershell
 .venv\Scripts\python.exe core\launcher.py
 ```
 
-A `ParaFactor Board.exe` egy kis C# indító (`core/indito/Indito.cs`): a saját mappájából, a közös `.venv` Pythonjával, konzolablak nélkül indítja a `core/launcher.py`-t. Ezért a keret gyökerében kell állnia. A launcher módosítása után nem kell újrafordítani. Ikon: `core/assets/icon.ico` (fehér hatszög, benne „P”; a `core/indito/make_icon.py` rajzolja). Ez látszik az ablakon és a tálcán, mert a launcher saját alkalmazásazonosítót kap (nem a `pythonw.exe` csoportjába kerül), és ez kerül az exe-be is. Fordítás (a Windows beépített .NET-fordítójával):
+`ParaFactor Board.exe` is a small C# starter (`core/indito/Indito.cs`): it starts `core/launcher.py` from its own folder with the shared `.venv` Python, without a console window, so it must stay in the root folder. Changing the launcher does not require rebuilding it. Icon: `core/assets/icon.ico` (a white hexagon with a "P", drawn by `core/indito/make_icon.py`). It is shown on the window and the taskbar, because the launcher sets its own AppUserModelID (it is not grouped under `pythonw.exe`), and it is also compiled into the exe. Build (with the .NET compiler that ships with Windows):
 
 ```powershell
 .\core\indito\build.ps1
 ```
 
-- Egy játékkártyán a gombok a játék műveletei; dupla kattintás a kártyán: az alapművelet.
-- `F5` vagy „Frissítés”: újraolvassa a `plugins/` mappát, így egy frissen bemásolt játék újraindítás nélkül megjelenik.
-- Ha egy plugin hibás, a kártyája szürke, a hiba oka piros betűvel látszik, és a gombjai le vannak tiltva.
+- The buttons on a game card are the game's actions; double-clicking the card runs the default action.
+- `F5` or "Refresh" rescans `plugins/`, so a newly copied game appears without restarting.
+- A broken plugin is shown greyed out with the error in red, and its buttons are disabled.
 
-## Szerkezet
+## Layout
 
-| Hely | Szerep |
+| Path | Purpose |
 |---|---|
-| `ParaFactor Board.exe` | indító (forrás: `core/indito/`) |
-| `core/launcher.py` | az indítóablak (CustomTkinter) |
-| `core/plugins.py` | plugin-felderítés, manifest-ellenőrzés, indítás |
-| `core/config.json` | a keret neve, logója, nyelve és megjelenése |
-| `plugins/<id>/` | egy játék, saját fájljaival |
-| `.venv/` | közös Python 3.12, minden plugin ezt használja |
-| `.godot-bin/` | közös hordozható Godot 4.7.2 |
+| `ParaFactor Board.exe` | starter (source: `core/indito/`) |
+| `core/launcher.py` | the launcher window (CustomTkinter) |
+| `core/plugins.py` | plugin discovery, manifest validation, launching |
+| `core/config.json` | name, logo, language and appearance |
+| `plugins/<id>/` | one game with its own files |
+| `.venv/` | shared Python 3.12, used by every plugin |
+| `.godot-bin/` | shared portable Godot 4.7.2 |
 
-## Új játék telepítése
+## Installing a game
 
-Másold a játék mappáját a `plugins/` alá. A `.`-tal vagy `_`-sal kezdődő mappákat a keret nem veszi figyelembe. A mappában legyen egy `plugin.json`:
+Copy the game's folder into `plugins/`. Folders starting with `.` or `_` are ignored. The folder needs a `plugin.json`:
 
 ```json
 {
   "id": "jime",
-  "name": "A Gyűrűk Ura – Utazások Középföldén",
-  "description": "Rövid leírás a kártyára",
+  "name": {"hu": "A Gyűrűk Ura – Utazások Középföldén", "en": "The Lord of the Rings: Journeys in Middle-earth"},
+  "description": "Short text for the card",
   "icon": "data/map/middle_earth.png",
   "actions": [
-    {"id": "narrator", "label": "Útitárs", "run": "start.ps1", "args": ["-NoGame"], "default": true},
-    {"id": "game", "label": "Játék indítása", "run": "start_game.ps1"}
+    {"id": "narrator", "label": {"hu": "Útitárs", "en": "Companion"}, "run": "start.ps1", "args": ["-NoGame"], "default": true},
+    {"id": "game", "label": "Start game", "run": "start_game.ps1"}
   ]
 }
 ```
 
-| Mező | Kötelező | Jelentés |
+| Field | Required | Meaning |
 |---|---|---|
-| `name` | igen | a kártya címe |
-| `actions` | igen, legalább egy | indítógombok: `label` (felirat), `run` (fájl a plugin mappájában), `args` (paraméterlista, nem kötelező), `default` (dupla kattintásra ez indul) |
-| `id` | nem | alapból a mappa neve |
-| `description` | nem | a kártya szövege |
-| `icon` | nem | kép a plugin mappájában; ha hiányzik, nincs kép, és ez nem hiba |
+| `name` | yes | card title |
+| `actions` | yes, at least one | buttons: `label`, `run` (a file in the plugin folder), `args` (optional argument list), `default` (runs on double-click) |
+| `id` | no | defaults to the folder name |
+| `description` | no | card text |
+| `icon` | no | an image in the plugin folder; a missing icon is not an error |
 
-A `run` lehet `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (a közös `.venv` Pythonja), `.cmd`/`.bat` vagy `.exe`. A `run` és az `icon` nem mutathat a plugin mappáján kívülre.
+`run` can be `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (the shared `.venv` Python), `.cmd`/`.bat` or `.exe`. Neither `run` nor `icon` may point outside the plugin folder.
 
-Minden művelet saját konzolablakban indul. A munkakönyvtára a plugin mappája, és a `KERET_ROOT` környezeti változó a keret gyökerére mutat. Ebből éri el a plugin a közös `.venv`-et és `.godot-bin`-t. A JiME szkriptjei ennek hiányában két szinttel feljebb keresik ezeket (`..\..\`), így önállóan is indíthatók.
+Every action starts in its own console window, with the plugin folder as working directory. The `KERET_ROOT` environment variable points to the launcher's root, so the plugin can find the shared `.venv` and `.godot-bin`. Without it, the JiME scripts look two levels up (`..\..\`), so they also run on their own.
 
-## Nyelvek
+## Languages
 
-Az indító nyelve az alsó sáv „Nyelv” választójával állítható: magyar, angol, német, francia, spanyol, olasz vagy lengyel. A választás azonnal érvényes, és a `core/config.json` `language` mezőjébe kerül. Az indító ezt a `KERET_LANG` környezeti változóban adja át az elindított játéknak.
+The launcher language is chosen in the "Language" box at the bottom: Hungarian, English, German, French, Spanish, Italian or Polish. It applies immediately, is saved to the `language` field of `core/config.json`, and is passed to started games in the `KERET_LANG` environment variable.
 
-- A forrásszöveg a kódban a magyar. A fordítások a `core/lang/<kód>.json` fájlokban vannak `{"magyar szöveg": "fordítás"}` alakban. Ami hiányzik, magyarul marad.
-- A `plugin.json` `name`, `description` és a műveletek `label` mezője lehet egyszerű szöveg vagy nyelvenkénti szótár: `{"hu": "Útitárs", "en": "Companion"}`. Ha nincs meg az indító nyelvén, a magyar változat jelenik meg, ha az sincs, az első.
-- A hiányzó vagy nem használt fordításokat ez listázza (a JiME plugin szövegeit is): `.venv\Scripts\python.exe plugins\jime\tools\i18n_keys.py`. Az `--update` kapcsoló üres bejegyzésként felveszi a hiányzó kulcsokat.
+- The source text in the code is Hungarian. Translations are in `core/lang/<code>.json` as `{"Hungarian text": "translation"}`; anything missing stays Hungarian.
+- In `plugin.json`, `name`, `description` and an action's `label` can be a plain string or a per-language object: `{"hu": "Útitárs", "en": "Companion"}`. If the launcher's language is missing, the Hungarian text is used, otherwise the first one.
+- Missing or unused translations (including the JiME plugin's) are listed by `.venv\Scripts\python.exe plugins\jime\tools\i18n_keys.py`; `--update` adds the missing keys as empty entries.
 
 ## GitHub
 
-Az alapprogram és minden plugin külön tárolóban van, egy GitHub-szervezet alatt: a keret a `board`, egy plugin a mappája nevét kapja (pl. `jime`). A gyökér `.gitignore`-ja a `plugins/` mappát kihagyja, a pluginok saját `.git`-tel rendelkeznek.
+The launcher and every plugin live in separate repositories under the [Parafactor-Board](https://github.com/Parafactor-Board) organization: the launcher is `board`, a plugin is named after its folder (e.g. `jime`). The root `.gitignore` skips `plugins/`; every plugin has its own `.git`.
 
 ```powershell
-.\github.ps1 board "Új gomb"        # csak az alapprogram: commit + push
-.\github.ps1 jime "Javítás"         # csak a JiME plugin
-.\github.ps1                        # mindegyik, aminek van változása (üzenet nélkül: "Frissites <dátum>")
-.\github.ps1 jime -Org ParaFactor   # első alkalommal: létrehozza a nyilvános ParaFactor/jime tárolót
+.\github.ps1 board "New button"            # launcher only: commit + push
+.\github.ps1 jime "Fix"                    # JiME plugin only
+.\github.ps1                               # every repository with changes (default message: "Frissites <date>")
+.\github.ps1 mygame -Org Parafactor-Board  # first time: creates the public Parafactor-Board/mygame repository
 ```
 
-Kell hozzá a GitHub CLI (`winget install GitHub.cli`), egyszeri `gh auth login` és `gh auth setup-git`. A JiME `.gitignore`-ja kihagyja a játékból kinyert, szerzői jogvédett anyagot (lapképek, térkép, jelzők, csatatér-modellek, `downloads/`), a hangfelvételeket, a nagy letölthető csomagokat (hangmodellek, mélységbecslő modell, `jime3d/thirdparty`), és a gépfüggő beállításokat (`narrator/settings.json`, benne a hangszerver jelszavával). Ezeket egy új gépen a saját játékpéldányból kell előállítani (README-3D).
+Requires the GitHub CLI (`winget install GitHub.cli`), a one-time `gh auth login` and `gh auth setup-git`.
 
-## Tesztek
+## Tests
 
 ```powershell
 cd core; ..\.venv\Scripts\python.exe -m unittest; cd ..
 cd plugins\jime\narrator; ..\..\..\.venv\Scripts\python.exe -m unittest; cd ..\..\..
 ```
 
-## Ismert korlátok
+## Known limitations
 
-- A `plugins/jime/downloads/anim_test/` munkafájljai (pl. `tune_light.py`) még a költözés előtti szerkezet szerint keresik a Godotot, nincsenek átírva.
-- A `plugins/jime/data/3d/layout_*.json` fájlok `source.image` mezője a régi abszolút útvonalat tartalmazza. Ezt semmi nem olvassa, csak tájékoztató.
+- The scratch files in `plugins/jime/downloads/anim_test/` (e.g. `tune_light.py`) still look for Godot in the old, pre-plugin layout.
+- The `source.image` field of `plugins/jime/data/3d/layout_*.json` holds an old absolute path. Nothing reads it.
