@@ -6,7 +6,7 @@ name, description and an action's label may be a string or {"hu": ..., "en": ...
 "status" (optional): a script that prints {"<action id>": {"state": "ok" | "warn" | "error", "text": "..."}} as JSON;
 the launcher shows the text under the action's button (read_status).
 requirements.txt (optional) in the plugin folder: its Python packages, installed into the shared .venv before an
-action starts whenever the list changed (plugin_env.py).
+action starts whenever the list changed or a listed package is missing (plugin_env.py).
 """
 
 import json
@@ -207,7 +207,8 @@ def _env(root):
 
 def launch(plugin, action, root=ROOT):
     """Start the action in its own console, in the plugin folder; KERET_ROOT points at the shared .venv/.godot-bin,
-    KERET_LANG is the launcher's language. A changed requirements.txt is installed first, in the same console."""
+    KERET_LANG is the launcher's language. A changed or not-yet-installed requirements.txt is installed first,
+    in the same console."""
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
     cmd = command(action, root)
     if plugin_env.needs_install(plugin.path, plugin.id, root):

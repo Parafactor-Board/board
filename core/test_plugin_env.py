@@ -25,9 +25,13 @@ class PluginEnvTest(unittest.TestCase):
         stamp = plugin_env.stamp_file(self.root, "game")
         stamp.parent.mkdir(parents=True)
         stamp.write_text("numpy\n")
-        self.assertFalse(plugin_env.needs_install(self.plugin, "game", self.root))
+        with mock.patch("plugin_env.packages_missing", return_value=[]):
+            self.assertFalse(plugin_env.needs_install(self.plugin, "game", self.root))
         (self.plugin / "requirements.txt").write_text("numpy\nPillow\n")
         self.assertTrue(plugin_env.needs_install(self.plugin, "game", self.root))
+        stamp.write_text("numpy\nPillow\n")
+        with mock.patch("plugin_env.packages_missing", return_value=["Pillow"]):
+            self.assertTrue(plugin_env.needs_install(self.plugin, "game", self.root))   # stamp agrees, package is absent
 
     def test_install_writes_stamp_only_on_success(self):
         (self.plugin / "requirements.txt").write_text("numpy\n")
