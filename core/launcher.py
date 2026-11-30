@@ -65,8 +65,8 @@ class Launcher:
         self.root = root
         self.cfg = plugins.load_config()
         i18n.set_language(self.cfg.get("language"))
-        self.version = updater.read_version_file(plugins.ROOT)
-        self.dev = updater.is_dev_copy(plugins.ROOT)
+        self.version = updater.read_version_file(plugins.APP_DIR)
+        self.dev = updater.is_dev_copy(plugins.APP_DIR)
         self.framework_release = None
         self.plugin_releases = {}      # repo -> latest Release
         self.busy = False
@@ -292,11 +292,12 @@ class Launcher:
         if not messagebox.askyesno(_("Frissítés"), _("A keret frissül erre: {v}. A program utána újraindul. Folytatod?")
                                    .format(v=rel.version), parent=self.root) or not self._guard():
             return
-        run_in_background(self.root, lambda: updater.update_framework(plugins.ROOT, rel), lambda _r: self.restart(),
-                          self._failed)
+        installed = plugins.INSTALLED
+        run_in_background(self.root, lambda: updater.update_framework(plugins.APP_DIR, rel, installed),
+                          lambda _r: self.root.destroy() if installed else self.restart(), self._failed)
 
     def restart(self):
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=plugins.ROOT)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=plugins.APP_DIR)
         self.root.destroy()
 
     def install_plugin(self, rel, name, ask=False, then=None):

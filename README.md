@@ -8,7 +8,18 @@ The launcher and the JiME Companion window use CustomTkinter. The launcher's pac
 
 ## Installing
 
-Download `ParaFactor-Board-Setup-<version>.exe` from the [latest release](https://github.com/Parafactor-Board/board/releases/latest) and run it. It installs for the current user into `%LOCALAPPDATA%\ParaFactor Board` (no admin rights; the updater writes into this folder), with a Start menu and an optional desktop shortcut. A reinstall keeps `core/config.json`. Uninstalling removes everything except `plugins/` (saved games). Python itself is not part of the installer, the first start sets it up (see below). The release zip is still there for manual installs and for the updater.
+Download `ParaFactor-Board-Setup-<version>.exe` from the [latest release](https://github.com/Parafactor-Board/board/releases/latest) and run it. It asks whether to install for all users (into `Program Files`, needs admin rights) or only for you (into `%LOCALAPPDATA%\Programs`, no admin rights), and adds a Start menu and an optional desktop shortcut. Python itself is not part of the installer, the first start sets it up (see below).
+
+An installed copy keeps the program and the data apart:
+
+| Folder | Contents |
+|---|---|
+| program folder (`Program Files\ParaFactor Board`) | the exe, `core/`, `VERSION`, and the `installed` marker file written by the installer; read-only |
+| data folder (`%LOCALAPPDATA%\ParaFactor Board`) | `.venv/`, `.godot-bin/`, `plugins/` (the games with their generated data and settings), `config.json` (the user's settings; missing keys come from the program's `core/config.json`) |
+
+Without the `installed` marker (a developer copy, or the release zip extracted by hand) both are the same folder, as in the layout below. `core/plugins.py` (`data_root`) and the exe (`core/indito/Indito.cs`) decide the same way. The plugins get the data folder in `KERET_ROOT`.
+
+Updating an installed copy runs the new installer silently (admin rights are asked for if it was installed for all users). The installer first removes the old `core/`, so files deleted from the program do not stay behind, then starts the program again. Uninstalling removes the program and asks whether to delete the data folder too. The 26.11.30003 installer put everything into `%LOCALAPPDATA%\ParaFactor Board`; the new installer removes that copy first and keeps its `plugins/`.
 
 ## Running
 
@@ -76,6 +87,8 @@ Copy the game's folder into `plugins/`. Folders starting with `.` or `_` are ign
 
 `run` can be `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (the shared `.venv` Python), `.cmd`/`.bat` or `.exe`. Neither `run` nor `icon` may point outside the plugin folder.
 
+A `requirements.txt` next to `plugin.json` lists the plugin's Python packages. Before an action starts, the launcher compares it with the copy saved at the last install (`.venv/plugin-<id>-requirements.txt`); if they differ, `pip install -r` runs first in the action's console.
+
 The `status` script runs without a window in the background (30 s limit) when the list is drawn or refreshed, and again when an action started from the card ends, so e.g. a finished installer turns its line green. It gets the same environment as the actions.
 
 Every action starts in its own console window, with the plugin folder as working directory. The `KERET_ROOT` environment variable points to the launcher's root, so the plugin can find the shared `.venv` and `.godot-bin`. Without it, the JiME scripts look two levels up (`..\..\`), so they also run on their own.
@@ -107,7 +120,7 @@ Versions are dates with a build number: `YY.MM.DDBBB`, e.g. `26.11.30001` is the
 
 The launcher checks GitHub Releases in the background at startup (unauthenticated API, no login needed):
 
-- **Launcher:** if the latest release of `update_repo` (`core/config.json`, default `Parafactor-Board/board`) is newer, a green bar offers "Update now". It downloads the release zip, extracts it over the root and restarts. `plugins/`, `.venv/`, `.godot-bin/` and `core/config.json` are kept; only new config keys are added.
+- **Launcher:** if the latest release of `update_repo` (`core/config.json`, default `Parafactor-Board/board`) is newer, a green bar offers "Update now". An installed copy downloads and runs the release's installer (see Installing). A portable copy downloads the release zip, extracts it over the root and restarts; `plugins/`, `.venv/`, `.godot-bin/` and `core/config.json` are kept, only new config keys are added.
 - **Plugins:** a plugin with a `repo` field in its `plugin.json` (e.g. `"repo": "Parafactor-Board/jime"`) gets an "Update: <version>" button when its repository has a newer release.
 - **Install games…:** lists the repositories of `plugin_org` that have the `plugin_topic` topic (defaults: `Parafactor-Board`, `parafactor-plugin`) with their latest release, and installs one into `plugins/<repository name>/`.
 - A folder that is a git working copy (has `.git`) is a developer copy: it is never overwritten, update it with git.
@@ -119,9 +132,17 @@ Making a release (needs the GitHub CLI, like `github.ps1`):
 .\release.ps1 jime "Fixes"          # plugin: writes "version" into plugin.json, same steps, adds the parafactor-plugin topic
 ```
 
-For the launcher, `release.ps1` also builds `ParaFactor-Board-Setup-<version>.exe` from the zip with Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and uploads it next to the zip. The updater only uses the zip.
+For the launcher, `release.ps1` only writes `VERSION`, commits and pushes the tag; the tag's message is the release notes. The `release` workflow (`.github/workflows/release.yml`) then builds everything on a clean GitHub runner: the zip (`git archive`), the starter exe from source, `ParaFactor-Board-Setup-<version>.exe` (Inno Setup), has the installer signed by SignPath, and creates the release. `.\release.ps1 board "..." -Local` makes the same release on your machine without signing (needs Inno Setup 6: `winget install JRSoftware.InnoSetup`).
 
-The build number continues after today's existing tags. The commit contains every change in the repository (`git add -A`). The zip is `git archive` of the tag, so ignored files (`.venv`, game assets, `settings.json`) are never in it. On a fresh machine the first start of the exe sets up Python and the `.venv` (see Running). Plugin-specific packages are not installed by it.
+Signing (so Windows SmartScreen does not warn about the downloaded installer) uses [SignPath Foundation](https://signpath.org), free for open-source projects. Until the repository has these settings, the workflow skips the step and releases an unsigned installer:
+
+| Setting (repository → Settings → Secrets and variables → Actions) | Kind |
+|---|---|
+| `SIGNPATH_API_TOKEN` | secret: the API token of the SignPath CI user |
+| `SIGNPATH_ORGANIZATION_ID` | variable |
+| `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG` | variables: the SignPath project and its signing policy (e.g. `board`, `release-signing`) |
+
+The build number continues after today's existing tags. The commit contains every change in the repository (`git add -A`). The zip is `git archive` of the tag, so ignored files (`.venv`, game assets, `settings.json`) are never in it. On a fresh machine the first start of the exe sets up Python and the `.venv` (see Running). A plugin's own packages are in its `requirements.txt`; the launcher installs them into the shared `.venv` before an action starts, whenever the list changed (`core/plugin_env.py`, in the action's console).
 
 ## Tests
 
@@ -134,3 +155,7 @@ cd plugins\jime\narrator; ..\..\..\.venv\Scripts\python.exe -m unittest; cd ..\.
 
 - The scratch files in `plugins/jime/downloads/anim_test/` (e.g. `tune_light.py`) still look for Godot in the old, pre-plugin layout.
 - The `source.image` field of `plugins/jime/data/3d/layout_*.json` holds an old absolute path. Nothing reads it.
+
+## License
+
+ParaFactor Board is free software under the [GNU General Public License v3.0](LICENSE). The plugins live in their own repositories with their own licenses.

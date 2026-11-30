@@ -1,16 +1,19 @@
 param(
     [Parameter(Position = 0)][string]$Target = "board",
     [Parameter(Position = 1)][string]$Notes = "",
-    [string]$Topic = "parafactor-plugin"
+    [string]$Topic = "parafactor-plugin",
+    [switch]$Local
 )
 # GitHub Release keszitese: verzio (EE.HH.NNBBB, pl. 26.11.30001 = 2026.11.30., 1. build), commit, cimke,
 # zip (git archive a cimkerol) es Release a feltoltott zippel. Ebbol frissit a keret (core\updater.py).
-#   .\release.ps1 board "Uj frissito"   a keret: a verzio a VERSION fajlba kerul
+#   .\release.ps1 board "Uj frissito"   a keret: a verzio a VERSION fajlba kerul; a cimke feltoltese utan a GitHub
+#                                       Actions (.github\workflows\release.yml) kesziti a zipet, a telepitot
+#                                       (SignPath-szal alairva, ha be van allitva) es a Release-t
+#   .\release.ps1 board "..." -Local    ugyanez helyben, alairas nelkul (Inno Setup 6: winget install JRSoftware.InnoSetup)
 #   .\release.ps1 jime "Javitasok"      egy plugin: a verzio a plugin.json "version" mezojebe kerul,
 #                                       a tarolo megkapja a "parafactor-plugin" temat (igy latszik a telepitoben)
 # A build szam a mai napon mar letezo cimkek utan kovetkezo; a commit minden valtozast tartalmaz (git add -A).
-# A keret release-ebe a zip melle telepito exe is kerul (core\installer\board.iss, Inno Setup 6 kell hozza:
-# winget install JRSoftware.InnoSetup). A frissito csak a zipet hasznalja.
+# A cimke uzenete a Release leirasa.
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -26,7 +29,7 @@ $repo = $Matches[1]
 Write-Host "== $Target ($repo)" -ForegroundColor Cyan
 
 $iscc = $null
-if ($Target -eq "board") {
+if ($Target -eq "board" -and $Local) {
     $iscc = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
@@ -61,16 +64,23 @@ if ($Target -eq "board") {
     [IO.File]::WriteAllText($manifest, $json, $utf8)
 }
 
+if (-not $Notes) { $Notes = "Release $version" }
 git -C $dir add -A
 git -C $dir status --short
 git -C $dir commit -q -m "Release $version"
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a commit nem sikerult" }
-git -C $dir tag -a $version -m "Release $version"
+git -C $dir tag -a $version -m $Notes
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a cimke nem sikerult" }
 git -C $dir push -q origin HEAD
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a feltoltes nem sikerult" }
 git -C $dir push -q origin $version
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a cimke feltoltese nem sikerult" }
+
+if ($Target -eq "board" -and -not $Local) {
+    Write-Host "  a Release-t a GitHub Actions kesziti (par perc): https://github.com/$repo/actions" -ForegroundColor Green
+    Write-Host "  utana: https://github.com/$repo/releases/tag/$version"
+    exit 0
+}
 
 $name = $repo.Split("/")[-1]
 $zip = Join-Path $env:TEMP "$name-$version.zip"
@@ -88,7 +98,6 @@ if ($iscc) {
     $assets += Join-Path $env:TEMP "ParaFactor-Board-Setup-$version.exe"
 }
 
-if (-not $Notes) { $Notes = "Release $version" }
 gh release create $version @assets --repo $repo --title $version --notes $Notes
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a GitHub Release nem keszult el (a cimke mar fent van: gh release create $version $($assets -join ' ') --repo $repo)" }
 Remove-Item $assets

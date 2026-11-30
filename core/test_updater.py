@@ -45,7 +45,9 @@ class GitHubJsonTest(unittest.TestCase):
                 "assets": [{"name": "notes.txt", "browser_download_url": "a"},
                            {"name": "jime-26.11.30001.zip", "browser_download_url": "zipurl"}]}
         r = updater.release_from_json("Org/jime", data)
-        self.assertEqual((r.version, r.zip_url, r.repo), ("26.11.30001", "zipurl", "Org/jime"))
+        self.assertEqual((r.version, r.zip_url, r.repo, r.setup_url), ("26.11.30001", "zipurl", "Org/jime", ""))
+        data["assets"].append({"name": "ParaFactor-Board-Setup-26.11.30001.exe", "browser_download_url": "setupurl"})
+        self.assertEqual(updater.release_from_json("Org/board", data).setup_url, "setupurl")
         self.assertIsNone(updater.release_from_json("Org/jime", {"tag_name": "26.11.30001", "assets": []}))
         self.assertIsNone(updater.release_from_json("Org/jime", {"tag_name": "v1.0", "assets": data["assets"]}))
 
@@ -112,6 +114,18 @@ class ApplyTest(unittest.TestCase):
         (self.dir / ".git").mkdir()
         with self.assertRaises(RuntimeError):
             updater.update_framework(self.dir, updater.Release("Org/board", "26.11.30001", "u"))
+
+    def test_installed_copy_runs_the_installer(self):
+        rel = updater.Release("Org/board", "26.11.30004", "zipurl", setup_url="setupurl")
+        with mock.patch.object(updater, "download", side_effect=lambda url, dest: Path(dest)) as dl, \
+                mock.patch.object(updater.os, "startfile", create=True) as start:
+            updater.update_framework(self.dir, rel, installed=True)
+        self.assertEqual(dl.call_args[0][0], "setupurl")
+        self.assertTrue(start.call_args[0][0].endswith("ParaFactor-Board-Setup-26.11.30004.exe"))
+        self.assertEqual(start.call_args[1]["arguments"], updater.SETUP_ARGS)
+        self.assertFalse((self.dir / "VERSION").exists())
+        with self.assertRaises(RuntimeError):
+            updater.update_framework(self.dir, updater.Release("Org/board", "26.11.30004", "zipurl"), installed=True)
 
 
 if __name__ == "__main__":

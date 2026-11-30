@@ -1,10 +1,13 @@
-# A kozos futtatokornyezet telepitese a keret gyokerebe: Python 3.12 (ha nincs, felajanlja a telepiteset),
+param([string]$DataDir = "")
+# A kozos futtatokornyezet telepitese az adatmappaba: Python 3.12 (ha nincs, felajanlja a telepiteset),
 # .venv es a core\requirements.txt csomagjai. Az indito exe futtatja, ha a .venv hianyzik vagy a csomaglista valtozott.
-#   powershell -ExecutionPolicy Bypass -File core\setup.ps1
+#   powershell -ExecutionPolicy Bypass -File core\setup.ps1                     hordozhato peldany: a keret gyokere
+#   ... -DataDir "$env:LOCALAPPDATA\ParaFactor Board"                          telepitett peldany (az indito adja meg)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with the progress bar
-$root = Split-Path $PSScriptRoot -Parent
+$root = if ($DataDir) { $DataDir } else { Split-Path $PSScriptRoot -Parent }
+New-Item -ItemType Directory -Force $root | Out-Null
 $venv = Join-Path $root ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
 $requirements = Join-Path $PSScriptRoot "requirements.txt"

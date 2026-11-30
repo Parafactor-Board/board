@@ -5,6 +5,8 @@ A broken manifest does not stop the launcher; the plugin is listed with its erro
 name, description and an action's label may be a string or {"hu": ..., "en": ...} (i18n.pick).
 "status" (optional): a script that prints {"<action id>": {"state": "ok" | "warn" | "error", "text": "..."}} as JSON;
 the launcher shows the text under the action's button (read_status).
+requirements.txt (optional) in the plugin folder: its Python packages, installed into the shared .venv before an
+action starts whenever the list changed (plugin_env.py).
 """
 
 import json
@@ -15,12 +17,30 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import i18n
+import plugin_env
 from i18n import _
 
 CORE_DIR = Path(__file__).resolve().parent
-ROOT = CORE_DIR.parent
+APP_DIR = CORE_DIR.parent      # the program: core/, VERSION, the exe; read-only in Program Files
+INSTALLED_MARKER = "installed"  # written by the installer (core/installer/board.iss)
+DATA_DIR_NAME = "ParaFactor Board"
+APP_CONFIG = CORE_DIR / "config.json"   # the release's settings, the defaults of an installed copy
+
+
+def data_root(app_dir=APP_DIR, local_appdata=None):
+    """Where the writable part lives: the shared .venv and .godot-bin, plugins/ and the user's config.json.
+    An installed copy (with the installer's marker file) uses %LOCALAPPDATA%\\ParaFactor Board, a portable or
+    developer copy its own folder. Core/indito/Indito.cs decides the same way."""
+    local_appdata = local_appdata or os.environ.get("LOCALAPPDATA")
+    if (Path(app_dir) / INSTALLED_MARKER).is_file() and local_appdata:
+        return Path(local_appdata) / DATA_DIR_NAME
+    return Path(app_dir)
+
+
+ROOT = data_root()
+INSTALLED = ROOT != APP_DIR
 PLUGINS_DIR = ROOT / "plugins"
-CONFIG_FILE = CORE_DIR / "config.json"
+CONFIG_FILE = ROOT / "config.json" if INSTALLED else APP_CONFIG
 MANIFEST = "plugin.json"
 RUNNABLE = {".ps1", ".py", ".cmd", ".bat", ".exe"}
 DEFAULT_CONFIG = {"name": "ParaFactor Board", "logo": "assets/logo.png", "language": "hu", "appearance": "dark",
@@ -61,25 +81,29 @@ class Plugin:
         return next((a for a in self.actions if a.default), self.actions[0] if self.actions else None)
 
 
-def load_config(path=CONFIG_FILE):
-    cfg = dict(DEFAULT_CONFIG)
+def _read_json_dict(path):
     try:
-        cfg.update(json.loads(Path(path).read_text(encoding="utf-8")))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        pass
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_config(path=CONFIG_FILE, defaults=APP_CONFIG):
+    """DEFAULT_CONFIG, then the release's core/config.json (when the user's file is elsewhere), then the user's."""
+    cfg = dict(DEFAULT_CONFIG)
+    if defaults is not None and Path(defaults) != Path(path):
+        cfg.update(_read_json_dict(defaults))
+    cfg.update(_read_json_dict(path))
     return cfg
 
 
 def save_config_value(key, value, path=CONFIG_FILE):
     """Change one key of config.json, keeping the others as written."""
     path = Path(path)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    data = _read_json_dict(path)
     data[key] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -183,9 +207,12 @@ def _env(root):
 
 def launch(plugin, action, root=ROOT):
     """Start the action in its own console, in the plugin folder; KERET_ROOT points at the shared .venv/.godot-bin,
-    KERET_LANG is the launcher's language."""
+    KERET_LANG is the launcher's language. A changed requirements.txt is installed first, in the same console."""
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-    return subprocess.Popen(command(action, root), cwd=plugin.path, env=_env(root), creationflags=flags)
+    cmd = command(action, root)
+    if plugin_env.needs_install(plugin.path, plugin.id, root):
+        cmd = [python_exe(root), str(CORE_DIR / "plugin_env.py"), str(root), str(plugin.path), plugin.id, "--"] + cmd
+    return subprocess.Popen(cmd, cwd=plugin.path, env=_env(root), creationflags=flags)
 
 
 def parse_status(text):

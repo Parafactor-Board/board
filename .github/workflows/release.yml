@@ -1,0 +1,77 @@
+# Release of the launcher: release.ps1 pushes the version tag (YY.MM.DDBBB), this job builds the zip and the installer
+# on a clean runner, has the installer signed by SignPath (once the SIGNPATH_* settings exist) and creates the
+# GitHub Release. Without the SignPath settings the release is made with an unsigned installer.
+#   repository variables: SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG
+#   repository secret:    SIGNPATH_API_TOKEN
+name: release
+
+on:
+  push:
+    tags: ["[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9][0-9]"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release notes (the tag's message)
+        shell: pwsh
+        run: |
+          git fetch --force origin "refs/tags/${env:VERSION}:refs/tags/${env:VERSION}"
+          git tag -l --format='%(contents)' $env:VERSION | Set-Content notes.txt -Encoding utf8
+
+      - name: Zip (git archive of the tag, the updater's asset)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          git archive --format=zip -o "out/board-$env:VERSION.zip" HEAD
+          Expand-Archive "out/board-$env:VERSION.zip" stage
+
+      - name: Starter exe from source
+        shell: pwsh
+        run: ./stage/core/indito/build.ps1
+
+      - name: Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\stage" "/DOutputDir=$PWD\setup" core\installer\board.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+      - name: Upload the unsigned installer
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-unsigned
+          path: setup/*.exe
+          if-no-files-found: error
+
+      - name: Sign the installer (SignPath)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: setup
+
+      - name: GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = (Get-ChildItem setup/*.exe).FullName
+          gh release create $env:VERSION "out/board-$env:VERSION.zip" $setup --title $env:VERSION --notes-file notes.txt
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

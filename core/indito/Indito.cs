@@ -1,5 +1,7 @@
 // ParaFactor Board inditoja: a keret gyokereben allo exe a kozos .venv Pythonjaval inditja a core\launcher.py-t.
 // Ha a .venv hianyzik (pl. frissen letoltott release) vagy a core\requirements.txt valtozott, elobb a core\setup.ps1 fut.
+// Adatmappa (.venv, plugins, beallitasok): telepitve (van "installed" jelzofajl) %LOCALAPPDATA%\ParaFactor Board,
+// kulonben a sajat mappaja; a core\plugins.py data_root() ugyanigy dont.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -17,7 +19,8 @@ static class Indito
     static int Main()
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        string python = Path.Combine(root, @".venv\Scripts\pythonw.exe");
+        string data = DataRoot(root);
+        string python = Path.Combine(data, @".venv\Scripts\pythonw.exe");
         string launcher = Path.Combine(root, @"core\launcher.py");
         string setup = Path.Combine(root, @"core\setup.ps1");
         foreach (string need in new[] { launcher, setup })
@@ -37,9 +40,9 @@ static class Indito
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) return 1;
         }
-        if (NeedsSetup(root, python))
+        if (NeedsSetup(root, data, python))
         {
-            if (!RunSetup(root, setup) || NeedsSetup(root, python))
+            if (!RunSetup(root, data, setup) || NeedsSetup(root, data, python))
             {
                 MessageBox.Show("A futtatokornyezet telepitese nem sikerult.\n\nKezzel: powershell -ExecutionPolicy Bypass -File core\\setup.ps1",
                     AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -57,19 +60,25 @@ static class Indito
         return 0;
     }
 
-    static bool NeedsSetup(string root, string python)
+    static string DataRoot(string root)
+    {
+        if (!File.Exists(Path.Combine(root, "installed"))) return root;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+    }
+
+    static bool NeedsSetup(string root, string data, string python)
     {
         if (!File.Exists(python)) return true;
         string requirements = Path.Combine(root, @"core\requirements.txt");
-        string stamp = Path.Combine(root, @".venv\board-requirements.txt");
+        string stamp = Path.Combine(data, @".venv\board-requirements.txt");
         if (!File.Exists(requirements)) return false;
         return !File.Exists(stamp) || File.ReadAllText(stamp) != File.ReadAllText(requirements);
     }
 
-    static bool RunSetup(string root, string setup)
+    static bool RunSetup(string root, string data, string setup)
     {
-        var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + setup + "\"")
-            { WorkingDirectory = root, UseShellExecute = false };
+        string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + setup + "\" -DataDir \"" + data.TrimEnd('\\') + "\"";
+        var psi = new ProcessStartInfo("powershell.exe", args) { WorkingDirectory = root, UseShellExecute = false };
         try
         {
             using (var p = Process.Start(psi))

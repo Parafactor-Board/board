@@ -1,0 +1,3 @@
+# not part of the release zip (git archive) nor of the installer
+/.github/** export-ignore
+/.gitattributes export-ignore

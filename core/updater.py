@@ -2,11 +2,14 @@
 (a plugin's "repo" in plugin.json; installable plugins = repos of "plugin_org" with the "plugin_topic" topic).
 
 Version: YY.MM.DDBBB, e.g. 26.11.30001 = 2026-11-30, build 001 of the day; it is also the release tag.
-A release has one .zip asset made by release.ps1 (git archive of the tagged commit, files at the zip root).
+A release has one .zip asset made by release.ps1 (git archive of the tagged commit, files at the zip root); the
+framework's release also has the installer (ParaFactor-Board-Setup-<version>.exe). An installed copy (Program Files)
+is updated by running that installer, a portable copy by extracting the zip over its folder.
 A folder with a .git directory is a developer copy and is never overwritten.
 """
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -19,6 +22,7 @@ from pathlib import Path, PurePosixPath
 API = "https://api.github.com"
 VERSION_RE = re.compile(r"v?(\d{2})\.(\d{2})\.(\d{2})(\d{3})")
 FRAMEWORK_KEEP = ("plugins/", ".venv/", ".godot-bin/", "core/config.json")   # never overwritten by an update
+SETUP_ARGS = "/SILENT /SUPPRESSMSGBOXES /NORESTART"   # the installer starts the program again (board.iss [Run])
 TIMEOUT = 15
 
 
@@ -29,6 +33,7 @@ class Release:
     zip_url: str
     notes: str = ""
     page: str = ""
+    setup_url: str = ""       # the installer exe, only in the framework's releases
 
 
 def parse_version(text):
@@ -69,11 +74,14 @@ def _get_json(url):
 
 def release_from_json(repo, data):
     tag = data.get("tag_name") or ""
-    asset = next((a for a in data.get("assets") or [] if a.get("name", "").lower().endswith(".zip")), None)
+    assets = data.get("assets") or []
+    asset = next((a for a in assets if a.get("name", "").lower().endswith(".zip")), None)
+    setup = next((a for a in assets if a.get("name", "").lower().endswith(".exe") and "setup" in a["name"].lower()), None)
     if not parse_version(tag) or asset is None:
         return None
     return Release(repo=repo, version=tag.lstrip("v"), zip_url=asset["browser_download_url"],
-                   notes=data.get("body") or "", page=data.get("html_url") or "")
+                   notes=data.get("body") or "", page=data.get("html_url") or "",
+                   setup_url=setup["browser_download_url"] if setup else "")
 
 
 def latest_release(repo):
@@ -150,15 +158,27 @@ def _with_download(release, action):
         return action(zip_path)
 
 
-def update_framework(root, release):
+def update_framework(root, release, installed=False):
+    """Portable copy: the zip goes over root. Installed copy: the installer is downloaded and started (it asks for
+    admin rights and starts the program again); the caller must quit right after, so it can replace the files."""
     root = Path(root)
     if is_dev_copy(root):
         raise RuntimeError("developer copy (git): update it with git")
+    if installed:
+        run_installer(release)
+        return
 
     def apply(zip_path):
         apply_zip(zip_path, root, keep=FRAMEWORK_KEEP)
         merge_config(zip_path, root / "core" / "config.json")
     _with_download(release, apply)
+
+
+def run_installer(release):
+    if not release.setup_url:
+        raise RuntimeError(f"the release {release.version} has no installer")
+    setup = download(release.setup_url, Path(tempfile.gettempdir()) / f"ParaFactor-Board-Setup-{release.version}.exe")
+    os.startfile(str(setup), arguments=SETUP_ARGS)   # ShellExecute: shows the UAC prompt; cancelling it raises OSError
 
 
 def plugin_folder(plugins_dir, repo):

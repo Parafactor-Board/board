@@ -121,10 +121,30 @@ class PluginsTest(unittest.TestCase):
         self.assertEqual(plugins.read_status(p), {"a": ("ok", "kész " + i18n.language())})
 
     def test_config_defaults(self):
-        self.assertEqual(plugins.load_config(self.dir / "nincs.json")["name"], plugins.DEFAULT_CONFIG["name"])
+        self.assertEqual(plugins.load_config(self.dir / "nincs.json", None)["name"], plugins.DEFAULT_CONFIG["name"])
         cfg = self.dir / "config.json"
         cfg.write_text(json.dumps({"name": "Teszt"}), encoding="utf-8")
-        self.assertEqual(plugins.load_config(cfg), {**plugins.DEFAULT_CONFIG, "name": "Teszt"})
+        self.assertEqual(plugins.load_config(cfg, None), {**plugins.DEFAULT_CONFIG, "name": "Teszt"})
+        self.assertEqual(plugins.load_config(cfg, cfg), {**plugins.DEFAULT_CONFIG, "name": "Teszt"})
+
+    def test_installed_config_is_layered_over_the_release_config(self):
+        release = self.dir / "app" / "config.json"
+        release.parent.mkdir()
+        release.write_text(json.dumps({"name": "Kiadás", "language": "en", "new": 1}), encoding="utf-8")
+        user = self.dir / "data" / "config.json"
+        self.assertEqual(plugins.load_config(user, release)["language"], "en")
+        plugins.save_config_value("language", "de", user)
+        self.assertEqual(json.loads(user.read_text(encoding="utf-8")), {"language": "de"})
+        self.assertEqual(plugins.load_config(user, release),
+                         {**plugins.DEFAULT_CONFIG, "name": "Kiadás", "language": "de", "new": 1})
+
+    def test_data_root(self):
+        app = self.dir / "Program Files" / "ParaFactor Board"
+        app.mkdir(parents=True)
+        local = self.dir / "Local"
+        self.assertEqual(plugins.data_root(app, str(local)), app)
+        (app / plugins.INSTALLED_MARKER).write_text("", encoding="utf-8")
+        self.assertEqual(plugins.data_root(app, str(local)), local / "ParaFactor Board")
 
     def test_save_config_value_keeps_other_keys(self):
         cfg = self.dir / "config.json"
