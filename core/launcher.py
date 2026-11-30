@@ -24,6 +24,9 @@ APP_ICON = plugins.CORE_DIR / "assets" / "icon.ico"   # core/indito/make_icon.py
 ICON_BOX = (128, 96)
 LOGO_MAX = (560, 160)
 ERROR_FG = ("#b00020", "#ff6b6b")
+STATE_FG = {"ok": ("#2e7d32", "#66bb6a"), "warn": ("#b26a00", "#ffb74d"), "error": ERROR_FG}
+STATUS_WRAP = 150
+WATCH_MS = 1500
 DIM_FG = ("gray40", "gray65")
 UPDATE_FG = ("#2e7d32", "#2e7d32")
 UPDATE_HOVER = ("#1b5e20", "#1b5e20")
@@ -67,6 +70,10 @@ class Launcher:
         self.framework_release = None
         self.plugin_releases = {}      # repo -> latest Release
         self.busy = False
+        self.found = []
+        self.action_status = {}        # plugin folder -> {action id: (state, text)} from its status script
+        self.status_busy, self.status_again = set(), set()
+        self.running = []              # (plugin, Popen) of started actions whose plugin reports a status
 
         root.title(self.cfg["name"])
         root.geometry("760x580")
@@ -137,16 +144,22 @@ class Launcher:
                       hover_color="#e8f5e9", command=self.update_framework).pack(side="right", padx=8, pady=8)
 
     def refresh(self):
-        for w in self.list.winfo_children():
-            w.destroy()
-        found = plugins.discover()
-        if not found:
-            ctk.CTkLabel(self.list, text=_("Nincs telepített játék.\nMásold a játék mappáját ide: {path}").format(path=plugins.PLUGINS_DIR),
-                         text_color=DIM_FG, justify="center").pack(pady=40)
-        for p in found:
-            self._card(p)
+        found = self.found = plugins.discover()
+        self._draw()
         broken = sum(not p.ok for p in found)
         self.status.configure(text=_("{n} játék").format(n=len(found)) + (_(", ebből {n} hibás").format(n=broken) if broken else ""))
+        for p in found:
+            if p.ok and p.status is not None:
+                self.check_status(p)
+
+    def _draw(self):
+        for w in self.list.winfo_children():
+            w.destroy()
+        if not self.found:
+            ctk.CTkLabel(self.list, text=_("Nincs telepített játék.\nMásold a játék mappáját ide: {path}").format(path=plugins.PLUGINS_DIR),
+                         text_color=DIM_FG, justify="center").pack(pady=40)
+        for p in self.found:
+            self._card(p)
 
     def _card(self, p):
         card = ctk.CTkFrame(self.list, corner_radius=12)
@@ -177,13 +190,20 @@ class Launcher:
             return
         buttons = ctk.CTkFrame(card, fg_color="transparent")
         buttons.grid(row=2, column=1, sticky="w", pady=(8, 12))
+        status = self.action_status.get(str(p.path), {}) if p.ok else {}
         for a in sorted(p.actions, key=lambda a: not a.default):
-            ctk.CTkButton(buttons, text=a.label, width=110, command=lambda a=a: self.start(p, a),
-                          state="normal" if p.ok else "disabled").pack(side="left", padx=(0, 8))
+            col = ctk.CTkFrame(buttons, fg_color="transparent")
+            col.pack(side="left", anchor="n", padx=(0, 8))
+            ctk.CTkButton(col, text=a.label, width=110, command=lambda a=a: self.start(p, a),
+                          state="normal" if p.ok else "disabled").pack(anchor="w")
+            if a.id in status:
+                state, text = status[a.id]
+                ctk.CTkLabel(col, text=text, text_color=STATE_FG[state], font=ctk.CTkFont(size=11), anchor="w",
+                             justify="left", wraplength=STATUS_WRAP, height=18).pack(anchor="w", pady=(2, 0))
         if update is not None:
             ctk.CTkButton(buttons, text=_("Frissítés: {v}").format(v=update.version), width=110, fg_color=UPDATE_FG,
                           hover_color=UPDATE_HOVER, command=lambda: self.install_plugin(update, p.name, ask=True)
-                          ).pack(side="left", padx=(0, 8))
+                          ).pack(side="left", anchor="n", padx=(0, 8))
 
         if p.ok and p.default_action:
             for w in (card, icon):
@@ -197,10 +217,47 @@ class Launcher:
 
     def start(self, p, a):
         try:
-            plugins.launch(p, a)
+            proc = plugins.launch(p, a)
             self.status.configure(text=_("Elindítva: {name} – {action}").format(name=p.name, action=a.label))
         except OSError as e:
             self.status.configure(text=_("Nem sikerült elindítani ({name} – {action}): {error}").format(name=p.name, action=a.label, error=e))
+            return
+        if p.status is not None:
+            self.running.append((p, proc))
+            if len(self.running) == 1:
+                self.root.after(WATCH_MS, self._watch)
+
+    def _watch(self):
+        """When a started action ends (e.g. the mod installer), its plugin's status is read again."""
+        ended = [(p, proc) for p, proc in self.running if proc.poll() is not None]
+        self.running = [(p, proc) for p, proc in self.running if proc.poll() is None]
+        for p in {str(p.path): p for p, _proc in ended}.values():
+            self.check_status(p)
+        if self.running:
+            self.root.after(WATCH_MS, self._watch)
+
+    def check_status(self, p):
+        """Runs the plugin's status script in the background and redraws the cards with its answer."""
+        key = str(p.path)
+        if key in self.status_busy:
+            self.status_again.add(key)
+            return
+        self.status_busy.add(key)
+
+        def finish(result):
+            self.status_busy.discard(key)
+            if result is not None:
+                self.action_status[key] = result
+                self._draw()
+            if key in self.status_again:
+                self.status_again.discard(key)
+                self.check_status(p)
+
+        def failed(e):
+            self.status.configure(text=_("Nem sikerült lekérdezni az állapotot ({name}): {error}").format(name=p.name, error=e))
+            finish(None)
+
+        run_in_background(self.root, lambda: plugins.read_status(p), finish, failed)
 
     # --- updates -------------------------------------------------------------------------------------------
 

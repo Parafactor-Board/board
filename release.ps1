@@ -9,6 +9,8 @@ param(
 #   .\release.ps1 jime "Javitasok"      egy plugin: a verzio a plugin.json "version" mezojebe kerul,
 #                                       a tarolo megkapja a "parafactor-plugin" temat (igy latszik a telepitoben)
 # A build szam a mai napon mar letezo cimkek utan kovetkezo; a commit minden valtozast tartalmaz (git add -A).
+# A keret release-ebe a zip melle telepito exe is kerul (core\installer\board.iss, Inno Setup 6 kell hozza:
+# winget install JRSoftware.InnoSetup). A frissito csak a zipet hasznalja.
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -22,6 +24,14 @@ $url = git -C $dir remote get-url origin
 if ($url -notmatch 'github\.com[:/](.+?)(\.git)?$') { throw "$Target`: nem GitHub remote: $url" }
 $repo = $Matches[1]
 Write-Host "== $Target ($repo)" -ForegroundColor Cyan
+
+$iscc = $null
+if ($Target -eq "board") {
+    $iscc = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) { throw "Nincs Inno Setup 6 (a telepito exe-hez kell): winget install JRSoftware.InnoSetup" }
+}
 
 git -C $dir fetch -q --tags origin
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a fetch nem sikerult" }
@@ -66,11 +76,22 @@ $name = $repo.Split("/")[-1]
 $zip = Join-Path $env:TEMP "$name-$version.zip"
 git -C $dir archive --format=zip -o $zip $version
 if ($LASTEXITCODE -ne 0) { throw "$Target`: a zip nem keszult el" }
+$assets = @($zip)
+
+if ($iscc) {
+    $staging = Join-Path $env:TEMP "$name-$version"
+    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive $zip $staging
+    & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$staging" "/DOutputDir=$env:TEMP" (Join-Path $root "core\installer\board.iss")
+    if ($LASTEXITCODE -ne 0) { throw "$Target`: a telepito exe nem keszult el" }
+    Remove-Item $staging -Recurse -Force
+    $assets += Join-Path $env:TEMP "ParaFactor-Board-Setup-$version.exe"
+}
 
 if (-not $Notes) { $Notes = "Release $version" }
-gh release create $version $zip --repo $repo --title $version --notes $Notes
-if ($LASTEXITCODE -ne 0) { throw "$Target`: a GitHub Release nem keszult el (a cimke mar fent van: gh release create $version $zip --repo $repo)" }
-Remove-Item $zip
+gh release create $version @assets --repo $repo --title $version --notes $Notes
+if ($LASTEXITCODE -ne 0) { throw "$Target`: a GitHub Release nem keszult el (a cimke mar fent van: gh release create $version $($assets -join ' ') --repo $repo)" }
+Remove-Item $assets
 
 if ($Target -ne "board") {
     gh repo edit $repo --add-topic $Topic

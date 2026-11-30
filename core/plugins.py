@@ -3,6 +3,8 @@
 A game is installed by copying its folder into plugins/. Folders starting with '.' or '_' are ignored.
 A broken manifest does not stop the launcher; the plugin is listed with its errors instead.
 name, description and an action's label may be a string or {"hu": ..., "en": ...} (i18n.pick).
+"status" (optional): a script that prints {"<action id>": {"state": "ok" | "warn" | "error", "text": "..."}} as JSON;
+the launcher shows the text under the action's button (read_status).
 """
 
 import json
@@ -24,6 +26,8 @@ RUNNABLE = {".ps1", ".py", ".cmd", ".bat", ".exe"}
 DEFAULT_CONFIG = {"name": "ParaFactor Board", "logo": "assets/logo.png", "language": "hu", "appearance": "dark",
                   "update_repo": "Parafactor-Board/board", "plugin_org": "Parafactor-Board",
                   "plugin_topic": "parafactor-plugin"}
+STATES = ("ok", "warn", "error")
+STATUS_TIMEOUT = 30
 
 
 @dataclass
@@ -44,6 +48,7 @@ class Plugin:
     icon: Path | None = None
     version: str = ""
     repo: str = ""            # GitHub owner/name, the source of updates
+    status: Path | None = None   # script reporting the state of the actions
     actions: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -111,6 +116,11 @@ def load_plugin(folder):
         plugin.errors.append(_("hiányzik a név (name)"))
     if data.get("icon"):
         plugin.icon = _inside(folder, data["icon"])   # a hiányzó ikon nem hiba, csak nincs kép
+    if data.get("status"):
+        plugin.status = _inside(folder, str(data["status"]))
+        if plugin.status is None or plugin.status.suffix.lower() not in RUNNABLE:
+            plugin.errors.append(_("állapot: nem futtatható a plugin mappájában: {run}").format(run=data["status"]))
+            plugin.status = None
 
     actions = data.get("actions")
     if not isinstance(actions, list) or not actions:
@@ -150,8 +160,8 @@ def python_exe(root=ROOT):
     return str(venv) if venv.is_file() else sys.executable
 
 
-def command(action, root=ROOT):
-    run, ext = str(action.run), action.run.suffix.lower()
+def script_command(script, args=(), root=ROOT):
+    run, ext = str(script), Path(script).suffix.lower()
     if ext == ".ps1":
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", run]
     elif ext == ".py":
@@ -160,12 +170,42 @@ def command(action, root=ROOT):
         cmd = ["cmd", "/c", run]
     else:
         cmd = [run]
-    return cmd + list(action.args)
+    return cmd + list(args)
+
+
+def command(action, root=ROOT):
+    return script_command(action.run, action.args, root)
+
+
+def _env(root):
+    return dict(os.environ, KERET_ROOT=str(Path(root)), KERET_LANG=i18n.language())
 
 
 def launch(plugin, action, root=ROOT):
     """Start the action in its own console, in the plugin folder; KERET_ROOT points at the shared .venv/.godot-bin,
     KERET_LANG is the launcher's language."""
-    env = dict(os.environ, KERET_ROOT=str(Path(root)), KERET_LANG=i18n.language())
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-    return subprocess.Popen(command(action, root), cwd=plugin.path, env=env, creationflags=flags)
+    return subprocess.Popen(command(action, root), cwd=plugin.path, env=_env(root), creationflags=flags)
+
+
+def parse_status(text):
+    """{action id: (state, text)} from the status script's JSON output; unknown states and other junk are dropped."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): (v["state"], str(v.get("text") or "")) for k, v in data.items()
+            if isinstance(v, dict) and v.get("state") in STATES}
+
+
+def read_status(plugin, root=ROOT):
+    """Run the plugin's status script without a window; {} if it has none. Errors raise (OSError, TimeoutExpired)."""
+    if plugin.status is None:
+        return {}
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    env = dict(_env(root), PYTHONIOENCODING="utf-8")
+    p = subprocess.run(script_command(plugin.status, root=root), cwd=plugin.path, env=env, creationflags=flags,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=STATUS_TIMEOUT)
+    return parse_status(p.stdout)

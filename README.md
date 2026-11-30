@@ -4,11 +4,17 @@ A launcher for board game companion apps. The window shows the logo on top and t
 
 The window title comes from the `name` field of `core/config.json`. Logo: the `logo` field (default `core/assets/logo.png`); if the file is missing, the name is shown as text. Appearance: the `appearance` field (`dark`, `light` or `system`).
 
-The launcher and the JiME Companion window use CustomTkinter; install it into the shared `.venv`: `.venv\Scripts\python.exe -m pip install customtkinter`.
+The launcher and the JiME Companion window use CustomTkinter. The launcher's packages are listed in `core/requirements.txt`.
+
+## Installing
+
+Download `ParaFactor-Board-Setup-<version>.exe` from the [latest release](https://github.com/Parafactor-Board/board/releases/latest) and run it. It installs for the current user into `%LOCALAPPDATA%\ParaFactor Board` (no admin rights; the updater writes into this folder), with a Start menu and an optional desktop shortcut. A reinstall keeps `core/config.json`. Uninstalling removes everything except `plugins/` (saved games). Python itself is not part of the installer, the first start sets it up (see below). The release zip is still there for manual installs and for the updater.
 
 ## Running
 
-Double-click `ParaFactor Board.exe` (you can make a shortcut to it). Manually:
+Double-click `ParaFactor Board.exe` (you can make a shortcut to it). On the first start (e.g. right after downloading a release) there is no `.venv` yet: the exe asks, then runs `core/setup.ps1` in a console window. It looks for Python 3.12 (`py -3.12`, the usual install folders, `PATH`), and if there is none, it offers to install it for the current user (winget, or the python.org installer), with no admin rights needed. Then it creates the shared `.venv` and installs `core/requirements.txt`. When `core/requirements.txt` changes (e.g. after an update), the exe runs the setup again without asking; it compares the file with `.venv/board-requirements.txt`. Manually: `powershell -ExecutionPolicy Bypass -File core\setup.ps1`.
+
+Starting the launcher manually:
 
 ```powershell
 .venv\Scripts\python.exe core\launcher.py
@@ -33,6 +39,8 @@ Double-click `ParaFactor Board.exe` (you can make a shortcut to it). Manually:
 | `core/plugins.py` | plugin discovery, manifest validation, launching |
 | `core/updater.py` | versions, GitHub Releases, downloading and installing updates |
 | `core/config.json` | name, logo, language, appearance and update sources |
+| `core/setup.ps1`, `core/requirements.txt` | first-start setup: Python 3.12, `.venv`, the launcher's packages |
+| `core/installer/board.iss` | the Inno Setup installer, built by `release.ps1` |
 | `release.ps1`, `github.ps1` | making a release, pushing to GitHub |
 | `plugins/<id>/` | one game with its own files |
 | `.venv/` | shared Python 3.12, used by every plugin |
@@ -62,10 +70,13 @@ Copy the game's folder into `plugins/`. Folders starting with `.` or `_` are ign
 | `id` | no | defaults to the folder name |
 | `description` | no | card text |
 | `icon` | no | an image in the plugin folder; a missing icon is not an error |
+| `status` | no | a script in the plugin folder that prints `{"<action id>": {"state": "ok" \| "warn" \| "error", "text": "..."}}` as JSON; the text is shown under the action's button (green, orange, red) |
 | `repo` | no | GitHub `owner/name` the plugin is updated from |
 | `version` | no | `YY.MM.DDBBB`, written by `release.ps1` |
 
 `run` can be `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (the shared `.venv` Python), `.cmd`/`.bat` or `.exe`. Neither `run` nor `icon` may point outside the plugin folder.
+
+The `status` script runs without a window in the background (30 s limit) when the list is drawn or refreshed, and again when an action started from the card ends, so e.g. a finished installer turns its line green. It gets the same environment as the actions.
 
 Every action starts in its own console window, with the plugin folder as working directory. The `KERET_ROOT` environment variable points to the launcher's root, so the plugin can find the shared `.venv` and `.godot-bin`. Without it, the JiME scripts look two levels up (`..\..\`), so they also run on their own.
 
@@ -108,7 +119,9 @@ Making a release (needs the GitHub CLI, like `github.ps1`):
 .\release.ps1 jime "Fixes"          # plugin: writes "version" into plugin.json, same steps, adds the parafactor-plugin topic
 ```
 
-The build number continues after today's existing tags. The commit contains every change in the repository (`git add -A`). The zip is `git archive` of the tag, so ignored files (`.venv`, game assets, `settings.json`) are never in it. A fresh machine therefore still needs Python 3.12 with the shared `.venv` (`customtkinter`, `Pillow`, …).
+For the launcher, `release.ps1` also builds `ParaFactor-Board-Setup-<version>.exe` from the zip with Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and uploads it next to the zip. The updater only uses the zip.
+
+The build number continues after today's existing tags. The commit contains every change in the repository (`git add -A`). The zip is `git archive` of the tag, so ignored files (`.venv`, game assets, `settings.json`) are never in it. On a fresh machine the first start of the exe sets up Python and the `.venv` (see Running). Plugin-specific packages are not installed by it.
 
 ## Tests
 

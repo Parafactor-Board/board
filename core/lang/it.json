@@ -34,5 +34,7 @@
  "Nincs elérhető játék.": "Nessun gioco disponibile.",
  "Telepítés": "Installa",
  "Telepítve ({v})": "Installato ({v})",
- "Nincs kiadás": "Nessuna release"
+ "Nincs kiadás": "Nessuna release",
+ "állapot: nem futtatható a plugin mappájában: {run}": "stato: non eseguibile nella cartella del plugin: {run}",
+ "Nem sikerült lekérdezni az állapotot ({name}): {error}": "Impossibile leggere lo stato ({name}): {error}"
 }

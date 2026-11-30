@@ -92,6 +92,34 @@ class PluginsTest(unittest.TestCase):
         exe = plugins.Action(id="a", label="A", run=folder / "g.exe")
         self.assertEqual(plugins.command(exe, root), [str(folder / "g.exe")])
 
+    def test_status_script(self):
+        self.make("ok", {"name": "O", "status": "status.py", "actions": [{"label": "A", "run": "start.ps1"}]},
+                  files=("start.ps1", "status.py"))
+        self.make("missing", {"name": "M", "status": "nincs.py", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.make("none", {"name": "N", "actions": [{"label": "A", "run": "start.ps1"}]})
+        found = {p.path.name: p for p in plugins.discover(self.dir)}
+        self.assertEqual(found["ok"].status.name, "status.py")
+        self.assertFalse(found["missing"].ok)
+        self.assertIsNone(found["missing"].status)
+        self.assertIsNone(found["none"].status)
+        self.assertEqual(plugins.read_status(found["none"]), {})
+
+    def test_parse_status(self):
+        text = json.dumps({"install": {"state": "ok", "text": "Telepítve: 1.3.0"}, "data": {"state": "warn"},
+                           "bad": {"state": "valami", "text": "x"}, "junk": "szöveg"})
+        self.assertEqual(plugins.parse_status(text), {"install": ("ok", "Telepítve: 1.3.0"), "data": ("warn", "")})
+        self.assertEqual(plugins.parse_status("nem json"), {})
+        self.assertEqual(plugins.parse_status("[1, 2]"), {})
+
+    def test_read_status_runs_the_script(self):
+        folder = self.make("x", {"name": "X", "status": "status.py", "actions": [{"label": "A", "run": "start.ps1"}]},
+                           files=("start.ps1",))
+        (folder / "status.py").write_text(
+            'import json, os\nprint(json.dumps({"a": {"state": "ok", "text": "kész " + os.environ["KERET_LANG"]}}))\n',
+            encoding="utf-8")
+        [p] = plugins.discover(self.dir)
+        self.assertEqual(plugins.read_status(p), {"a": ("ok", "kész " + i18n.language())})
+
     def test_config_defaults(self):
         self.assertEqual(plugins.load_config(self.dir / "nincs.json")["name"], plugins.DEFAULT_CONFIG["name"])
         cfg = self.dir / "config.json"
@@ -126,6 +154,8 @@ class PluginsTest(unittest.TestCase):
         self.assertTrue(p.ok, p.errors)
         self.assertIsNotNone(p.icon)
         self.assertEqual(p.default_action.run.name, "start.ps1")
+        self.assertEqual(p.status.name, "status.py")
+        self.assertEqual({a.id for a in p.actions} & {"install", "assets2d", "assets3d"}, {"install", "assets2d", "assets3d"})
 
 
 if __name__ == "__main__":
