@@ -1,7 +1,7 @@
 {
   "name": "ParaFactor Board",
   "logo": "assets/logo.png",
-  "language": "hu",
+  "language": "en",
   "appearance": "dark",
   "update_repo": "Parafactor-Board/board",
   "plugin_org": "Parafactor-Board",

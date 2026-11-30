@@ -39,10 +39,12 @@ if ($Target -eq "board") {
 } else {
     $manifest = Join-Path $dir "plugin.json"
     $json = [IO.File]::ReadAllText($manifest, $utf8)
-    if ($json -match '"version"\s*:\s*"[^"]*"') {
-        $json = $json -replace '"version"\s*:\s*"[^"]*"', "`"version`": `"$version`""
-    } elseif ($json -match '"id"\s*:\s*"[^"]*",') {
-        $json = $json -replace '("id"\s*:\s*"[^"]*",)', "`$1`n  `"version`": `"$version`","
+    $versionRe = [regex]'"version"\s*:\s*"[^"]*"'
+    $idRe = [regex]'("id"\s*:\s*"[^"]*",)'   # the first "id" is the plugin's; the actions have one too
+    if ($versionRe.IsMatch($json)) {
+        $json = $versionRe.Replace($json, "`"version`": `"$version`"", 1)
+    } elseif ($idRe.IsMatch($json)) {
+        $json = $idRe.Replace($json, "`$1`n  `"version`": `"$version`",", 1)
     } else {
         throw "$Target`: a plugin.json-ban nincs 'id', ami utan a verzio kerulhetne"
     }
