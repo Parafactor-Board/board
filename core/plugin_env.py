@@ -7,10 +7,13 @@ plugins.launch() starts the action through this script only then, in the action'
 """
 
 import importlib.metadata
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import i18n
 
 REQUIREMENTS = "requirements.txt"
 
@@ -56,9 +59,14 @@ def needs_install(plugin_dir, plugin_id, root):
     return bool(packages_missing(req.read_text(encoding="utf-8")))
 
 
+def apply_language():
+    """The launcher passes its language as KERET_LANG; this process does not share the launcher's i18n state."""
+    i18n.set_language(os.environ.get("KERET_LANG", ""))
+
+
 def install(plugin_dir, plugin_id, root, python=sys.executable):
     req = Path(plugin_dir) / REQUIREMENTS
-    print(f"== {plugin_id}: Python-csomagok telepítése ({req})", flush=True)
+    print(i18n._("== {id}: Python-csomagok telepítése ({req})").format(id=plugin_id, req=req), flush=True)
     code = subprocess.call([python, "-m", "pip", "install", "--disable-pip-version-check", "-r", str(req)])
     if code == 0:
         stamp = stamp_file(root, plugin_id)
@@ -72,9 +80,10 @@ def main(argv):
         print(__doc__)
         return 2
     root, plugin_dir, plugin_id = argv[1:4]
+    apply_language()
     if install(plugin_dir, plugin_id, root) != 0:
-        print("\nA csomagok telepítése nem sikerült (van internetkapcsolat?).")
-        input("Enter: bezárás ")
+        print("\n" + i18n._("A csomagok telepítése nem sikerült (van internetkapcsolat?)."))
+        input(i18n._("Enter: bezárás") + " ")
         return 1
     return subprocess.call(argv[5:])
 

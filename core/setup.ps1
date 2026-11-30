@@ -1,6 +1,7 @@
-param([string]$DataDir = "")
+﻿param([string]$DataDir = "")
 # A kozos futtatokornyezet telepitese az adatmappaba: Python 3.12 (ha nincs, felajanlja a telepiteset),
 # .venv es a core\requirements.txt csomagjai. Az indito exe futtatja, ha a .venv hianyzik vagy a csomaglista valtozott.
+# A szovegek a keret nyelve szerint jonnek (config.json "language", core\lang\<kod>.json; a magyar a forras).
 #   powershell -ExecutionPolicy Bypass -File core\setup.ps1                     hordozhato peldany: a keret gyokere
 #   ... -DataDir "$env:LOCALAPPDATA\ParaFactor Board"                          telepitett peldany (az indito adja meg)
 
@@ -14,6 +15,42 @@ $requirements = Join-Path $PSScriptRoot "requirements.txt"
 $stamp = Join-Path $venv "board-requirements.txt"   # the indito compares it with core\requirements.txt
 $pyVersion = "3.12"
 $installerVersion = "3.12.10"   # the last 3.12 release with a Windows installer
+$script:Catalog = @{}
+
+function Get-BoardLanguage {
+    foreach ($cfg in @((Join-Path $root "config.json"), (Join-Path $PSScriptRoot "config.json"))) {
+        if (-not (Test-Path $cfg)) { continue }
+        $raw = [IO.File]::ReadAllText($cfg, [Text.Encoding]::UTF8)
+        if ($raw -match '"language"\s*:\s*"([a-z]{2})"') {
+            if (@("hu", "en", "de", "fr", "es", "it", "pl") -contains $Matches[1]) { return $Matches[1] }
+        }
+    }
+    return "hu"
+}
+
+function Import-Catalog([string]$code) {
+    $script:Catalog = @{}
+    if ($code -eq "hu") { return }
+    $path = Join-Path $PSScriptRoot "lang\$code.json"
+    if (-not (Test-Path $path)) { return }
+    $obj = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    foreach ($p in $obj.PSObject.Properties) {
+        if ($p.Value) { $script:Catalog[$p.Name] = [string]$p.Value }
+    }
+}
+
+function T([string]$text) {
+    if ($script:Catalog.ContainsKey($text) -and $script:Catalog[$text]) { return $script:Catalog[$text] }
+    return $text
+}
+
+function F([string]$text, [hashtable]$vars) {
+    $s = T $text
+    if ($vars) { foreach ($k in @($vars.Keys)) { $s = $s.Replace('{' + $k + '}', [string]$vars[$k]) } }
+    return $s
+}
+
+Import-Catalog (Get-BoardLanguage)
 
 function Test-Python($exe) {
     $ErrorActionPreference = 'Continue'
@@ -40,52 +77,55 @@ function Find-Python {
 function Install-Python {
     Add-Type -AssemblyName System.Windows.Forms
     $answer = [System.Windows.Forms.MessageBox]::Show(
-        "Nincs telepitve Python $pyVersion, enelkul a ParaFactor Board nem indul.`n`nTelepitsem most? Csak erre a felhasznalora kerul fel, rendszergazda jog nem kell.",
+        (F "Nincs telepítve Python {ver}, enélkül a ParaFactor Board nem indul.`n`nTelepítsem most? Csak erre a felhasználóra kerül fel, rendszergazda jog nem kell." @{ver = $pyVersion}),
         "ParaFactor Board", "YesNo", "Question")
-    if ($answer -ne "Yes") { throw "Python $pyVersion nelkul nem indul. Kezi telepites: https://www.python.org/downloads/" }
+    if ($answer -ne "Yes") {
+        throw (F "Python {ver} nélkül nem indul. Kézi telepítés: https://www.python.org/downloads/" @{ver = $pyVersion})
+    }
 
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if ($winget) {
-        Write-Host "Python $pyVersion telepitese (winget)..." -ForegroundColor Cyan
+        Write-Host (F "Python {ver} telepítése (winget)..." @{ver = $pyVersion}) -ForegroundColor Cyan
         & $winget.Source install --id Python.Python.3.12 --exact --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Host
         $found = Find-Python
         if ($found) { return $found }
-        Write-Host "A winget nem jart sikerrel, letoltes a python.org-rol..." -ForegroundColor Yellow
+        Write-Host (T "A winget nem járt sikerrel, letöltés a python.org-ról...") -ForegroundColor Yellow
     }
 
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
     $url = "https://www.python.org/ftp/python/$installerVersion/python-$installerVersion-$arch.exe"
     $installer = Join-Path $env:TEMP "python-$installerVersion-$arch.exe"
-    Write-Host "Letoltes: $url" -ForegroundColor Cyan
+    Write-Host (F "Letöltés: {url}" @{url = $url}) -ForegroundColor Cyan
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest $url -OutFile $installer -UseBasicParsing
-    Write-Host "Python $installerVersion telepitese..." -ForegroundColor Cyan
+    Write-Host (F "Python {ver} telepítése..." @{ver = $installerVersion}) -ForegroundColor Cyan
     $p = Start-Process $installer -Wait -PassThru -ArgumentList @(
         "/quiet", "InstallAllUsers=0", "InstallLauncherAllUsers=0", "Include_launcher=1", "Include_test=0", "PrependPath=0")
     Remove-Item $installer -ErrorAction SilentlyContinue
-    if ($p.ExitCode -ne 0) { throw "A Python telepito hibaval allt le (kod: $($p.ExitCode))" }
+    if ($p.ExitCode -ne 0) { throw (F "A Python telepítő hibával állt le (kód: {code})" @{code = $p.ExitCode}) }
     $found = Find-Python
-    if (-not $found) { throw "A Python $pyVersion telepites utan sem talalhato" }
+    if (-not $found) { throw (F "A Python {ver} telepítés után sem található" @{ver = $pyVersion}) }
     return $found
 }
 
 try {
-    Write-Host "== ParaFactor Board: futtatokornyezet ($root)" -ForegroundColor Cyan
+    Write-Host (F "== ParaFactor Board: futtatókörnyezet ({path})" @{path = $root}) -ForegroundColor Cyan
     if (-not (Test-Python $venvPython)) {
         $python = Find-Python
         if (-not $python) { $python = Install-Python }
-        Write-Host "Kozos .venv letrehozasa ($python)..." -ForegroundColor Cyan
+        Write-Host (F "Közös .venv létrehozása ({python})..." @{python = $python}) -ForegroundColor Cyan
         & $python -m venv --clear $venv
-        if ($LASTEXITCODE -ne 0) { throw "A .venv nem jott letre" }
+        if ($LASTEXITCODE -ne 0) { throw (T "A .venv nem jött létre") }
     }
-    Write-Host "Csomagok telepitese..." -ForegroundColor Cyan
+    Write-Host (T "Csomagok telepítése...") -ForegroundColor Cyan
     & $venvPython -m pip install --disable-pip-version-check -r $requirements
-    if ($LASTEXITCODE -ne 0) { throw "A csomagok telepitese nem sikerult (van internetkapcsolat?)" }
+    if ($LASTEXITCODE -ne 0) { throw (T "A csomagok telepítése nem sikerült (van internetkapcsolat?).") }
     Copy-Item $requirements $stamp -Force
-    Write-Host "Kesz." -ForegroundColor Green
+    Write-Host (T "Kész.") -ForegroundColor Green
 }
 catch {
-    Write-Host "HIBA: $_" -ForegroundColor Red
-    Read-Host "Enter a bezarashoz"
+    Write-Host (F "HIBA: {error}" @{error = $_}) -ForegroundColor Red
+    Write-Host ((T "Enter: bezárás") + " ") -NoNewline
+    [void](Read-Host)
     exit 1
 }

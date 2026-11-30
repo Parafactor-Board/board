@@ -8,6 +8,7 @@ import ctypes
 import subprocess
 import sys
 import threading
+import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
 
@@ -23,9 +24,9 @@ APP_ID = "ParaFactor.Board"
 APP_ICON = plugins.CORE_DIR / "assets" / "icon.ico"   # core/indito/make_icon.py
 ICON_BOX = (128, 96)
 LOGO_MAX = (560, 160)
+BUTTON_GAP = 8
 ERROR_FG = ("#b00020", "#ff6b6b")
 STATE_FG = {"ok": ("#2e7d32", "#66bb6a"), "warn": ("#b26a00", "#ffb74d"), "error": ERROR_FG}
-STATUS_WRAP = 150
 WATCH_MS = 1500
 DIM_FG = ("gray40", "gray65")
 UPDATE_FG = ("#2e7d32", "#2e7d32")
@@ -36,6 +37,57 @@ def fit(img, box):
     img = img.copy()
     img.thumbnail(box)
     return img
+
+
+def text_width(text, size=None, pad=40):
+    """Pixel width of a button label, so a long translation is not clipped."""
+    font = ctk.CTkFont(size=size) if size else ctk.CTkFont()
+    return font.measure(text) + pad
+
+
+def flow(frame, gap=BUTTON_GAP):
+    """Lay the frame's children left to right and wrap onto the next line when the row runs out of width.
+
+    Grid would make every column as wide as its widest row, so a long button on the next line
+    pushed the row above it past the edge. place() keeps each button at its own width.
+    """
+    seen = {"sig": None}
+
+    def layout(event=None):
+        if not frame.winfo_exists():
+            return
+        if event is not None and event.widget is not frame:
+            return
+        width = frame.winfo_width()
+        if width < 40:
+            frame.after(50, layout)   # the frame has no real width until it is on screen
+            return
+        logical = frame._reverse_widget_scaling
+        room = logical(width)
+        x = y = row_h = 0
+        placed = []
+        for child in frame.winfo_children():
+            w = logical(child.winfo_reqwidth())
+            h = logical(child.winfo_reqheight())
+            if x and x + w > room:
+                y += row_h + gap
+                x = 0
+                row_h = 0
+            placed.append((child, x, y))
+            x += w + gap
+            row_h = max(row_h, h)
+        height = y + row_h
+        sig = (room, height, tuple((id(c), px, py) for c, px, py in placed))
+        if sig == seen["sig"]:
+            return
+        seen["sig"] = sig
+        for child, px, py in placed:
+            child.place(x=px, y=py)
+        frame.configure(height=height)
+
+    # CTkFrame.bind listens on the inner canvas, where event.widget is not the frame.
+    tk.Frame.bind(frame, "<Configure>", layout, add="+")
+    frame.after_idle(layout)
 
 
 def run_in_background(root, work, on_done, on_error):
@@ -76,8 +128,8 @@ class Launcher:
         self.running = []              # (plugin, Popen) of started actions whose plugin reports a status
 
         root.title(self.cfg["name"])
-        root.geometry("760x580")
-        root.minsize(560, 380)
+        root.geometry("1040x620")
+        root.minsize(720, 420)
         root.bind("<F5>", lambda e: self.refresh())
         self.build()
         if self.cfg.get("check_updates", True):   # the only network access the launcher makes on its own
@@ -89,16 +141,27 @@ class Launcher:
         self._header()
         bar = ctk.CTkFrame(self.root, fg_color="transparent")
         bar.pack(side="bottom", fill="x", padx=16, pady=(0, 12))
-        ctk.CTkButton(bar, text=_("Frissítés (F5)"), width=120, command=self.refresh).pack(side="right")
+        self.status = ctk.CTkLabel(bar, text="", text_color=DIM_FG, anchor="w", justify="left", wraplength=700)
+        self.status.pack(side="top", fill="x", pady=(0, 6))
+
+        def fit_status(event, bar=bar):
+            if event.widget is bar:
+                wrap = max(200, round(bar._reverse_widget_scaling(event.width)) - 8)
+                self.status.configure(wraplength=wrap)
+
+        tk.Frame.bind(bar, "<Configure>", fit_status, add="+")
+        controls = ctk.CTkFrame(bar, fg_color="transparent")
+        controls.pack(side="top", fill="x")
+        ctk.CTkButton(controls, text=_("Frissítés (F5)"), width=text_width(_("Frissítés (F5)")),
+                      command=self.refresh).pack(side="right")
         names = {LANGUAGES[c]: c for c in LANGUAGES}
-        lang = ctk.CTkOptionMenu(bar, values=list(names), width=120, command=lambda v: self.set_language(names[v]))
+        lang = ctk.CTkOptionMenu(controls, values=list(names), width=120, command=lambda v: self.set_language(names[v]))
         lang.set(LANGUAGES[i18n.language()])
         lang.pack(side="right", padx=8)
-        ctk.CTkLabel(bar, text=_("Nyelv:")).pack(side="right")
-        ctk.CTkButton(bar, text=_("Játékok telepítése…"), width=150,
+        ctk.CTkLabel(controls, text=_("Nyelv:")).pack(side="right")
+        install = _("Játékok telepítése…")
+        ctk.CTkButton(controls, text=install, width=text_width(install),
                       command=lambda: InstallDialog(self)).pack(side="right", padx=(0, 12))
-        self.status = ctk.CTkLabel(bar, text="", text_color=DIM_FG, anchor="w")
-        self.status.pack(side="left", fill="x", expand=True)
 
         self.body = ctk.CTkFrame(self.root, fg_color="transparent")
         self.body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 8))
@@ -178,33 +241,45 @@ class Launcher:
                 pass
         icon.grid(row=0, column=0, rowspan=3, sticky="nw", padx=12, pady=12)
 
-        ctk.CTkLabel(card, text=p.name, font=ctk.CTkFont(size=17, weight="bold"), anchor="w",
-                     text_color=None if p.ok else DIM_FG).grid(row=0, column=1, sticky="ew", padx=(0, 12), pady=(12, 0))
+        title = ctk.CTkLabel(card, text=p.name, font=ctk.CTkFont(size=17, weight="bold"), anchor="w",
+                             justify="left", text_color=None if p.ok else DIM_FG)
+        title.grid(row=0, column=1, sticky="ew", padx=(0, 12), pady=(12, 0))
         text = p.description if p.ok else _("Nem indítható: ") + "; ".join(p.errors)
         desc = ctk.CTkLabel(card, text=text, anchor="w", justify="left", text_color=DIM_FG if p.ok else ERROR_FG)
         desc.grid(row=1, column=1, sticky="ew", padx=(0, 12))
-        card.bind("<Configure>", lambda e: desc.configure(wraplength=max(200, e.width - ICON_BOX[0] - 60)))
+
+        def fit_label(event, label):
+            if event.widget is not label:
+                return
+            wrap = max(120, round(label._reverse_widget_scaling(event.width)))
+            if label.cget("wraplength") != wrap:
+                label.configure(wraplength=wrap)
+
+        tk.Frame.bind(title, "<Configure>", lambda e, label=title: fit_label(e, label), add="+")
+        tk.Frame.bind(desc, "<Configure>", lambda e, label=desc: fit_label(e, label), add="+")
 
         update = self.plugin_update(p)
         if not p.actions and update is None:   # an empty CTkFrame would keep its default 200 px height
             desc.grid_configure(pady=(0, 12))
             return
         buttons = ctk.CTkFrame(card, fg_color="transparent")
-        buttons.grid(row=2, column=1, sticky="w", pady=(8, 12))
+        buttons.grid(row=2, column=1, sticky="ew", padx=(0, 12), pady=(8, 6))
         status = self.action_status.get(str(p.path), {}) if p.ok else {}
         for a in sorted(p.actions, key=lambda a: not a.default):
             col = ctk.CTkFrame(buttons, fg_color="transparent")
-            col.pack(side="left", anchor="n", padx=(0, 8))
-            ctk.CTkButton(col, text=a.label, width=110, command=lambda a=a: self.start(p, a),
+            width = text_width(a.label)
+            ctk.CTkButton(col, text=a.label, width=width, command=lambda a=a: self.start(p, a),
                           state="normal" if p.ok else "disabled").pack(anchor="w")
             if a.id in status:
                 state, text = status[a.id]
                 ctk.CTkLabel(col, text=text, text_color=STATE_FG[state], font=ctk.CTkFont(size=11), anchor="w",
-                             justify="left", wraplength=STATUS_WRAP, height=18).pack(anchor="w", pady=(2, 0))
+                             justify="left", wraplength=max(width, min(260, text_width(text, 11, pad=4)))).pack(
+                    anchor="w", pady=(2, 0))
         if update is not None:
-            ctk.CTkButton(buttons, text=_("Frissítés: {v}").format(v=update.version), width=110, fg_color=UPDATE_FG,
-                          hover_color=UPDATE_HOVER, command=lambda: self.install_plugin(update, p.name, ask=True)
-                          ).pack(side="left", anchor="n", padx=(0, 8))
+            label = _("Frissítés: {v}").format(v=update.version)
+            ctk.CTkButton(buttons, text=label, width=text_width(label), fg_color=UPDATE_FG,
+                          hover_color=UPDATE_HOVER, command=lambda: self.install_plugin(update, p.name, ask=True))
+        flow(buttons)
 
         if p.ok and p.default_action:
             for w in (card, icon):
@@ -370,7 +445,7 @@ class InstallDialog:
             ctk.CTkLabel(row, text=desc, text_color=DIM_FG, anchor="w", justify="left", wraplength=380).grid(
                 row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
             text, state, command = self.button(installed.get(repo), rel, name)
-            ctk.CTkButton(row, text=text, width=150, state=state, command=command).grid(
+            ctk.CTkButton(row, text=text, width=text_width(text), state=state, command=command).grid(
                 row=0, column=1, rowspan=2, padx=12)
 
     def button(self, plugin, rel, name):

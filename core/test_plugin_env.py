@@ -1,9 +1,11 @@
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import i18n
 import plugin_env
 import plugins
 
@@ -32,6 +34,14 @@ class PluginEnvTest(unittest.TestCase):
         stamp.write_text("numpy\nPillow\n")
         with mock.patch("plugin_env.packages_missing", return_value=["Pillow"]):
             self.assertTrue(plugin_env.needs_install(self.plugin, "game", self.root))   # stamp agrees, package is absent
+
+    def test_apply_language_uses_keret_lang(self):
+        i18n.set_language("hu")
+        with mock.patch.dict(os.environ, {"KERET_LANG": "en"}):
+            plugin_env.apply_language()
+        self.assertEqual(i18n._("Enter: bezárás"), "Enter: close")
+        self.assertEqual(i18n._("Csomagok telepítése..."), "Installing packages...")
+        i18n.set_language("hu")
 
     def test_install_writes_stamp_only_on_success(self):
         (self.plugin / "requirements.txt").write_text("numpy\n")
