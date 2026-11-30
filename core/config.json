@@ -2,5 +2,8 @@
   "name": "ParaFactor Board",
   "logo": "assets/logo.png",
   "language": "hu",
-  "appearance": "dark"
+  "appearance": "dark",
+  "update_repo": "Parafactor-Board/board",
+  "plugin_org": "Parafactor-Board",
+  "plugin_topic": "parafactor-plugin"
 }

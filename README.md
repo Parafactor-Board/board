@@ -31,7 +31,9 @@ Double-click `ParaFactor Board.exe` (you can make a shortcut to it). Manually:
 | `ParaFactor Board.exe` | starter (source: `core/indito/`) |
 | `core/launcher.py` | the launcher window (CustomTkinter) |
 | `core/plugins.py` | plugin discovery, manifest validation, launching |
-| `core/config.json` | name, logo, language and appearance |
+| `core/updater.py` | versions, GitHub Releases, downloading and installing updates |
+| `core/config.json` | name, logo, language, appearance and update sources |
+| `release.ps1`, `github.ps1` | making a release, pushing to GitHub |
 | `plugins/<id>/` | one game with its own files |
 | `.venv/` | shared Python 3.12, used by every plugin |
 | `.godot-bin/` | shared portable Godot 4.7.2 |
@@ -60,6 +62,8 @@ Copy the game's folder into `plugins/`. Folders starting with `.` or `_` are ign
 | `id` | no | defaults to the folder name |
 | `description` | no | card text |
 | `icon` | no | an image in the plugin folder; a missing icon is not an error |
+| `repo` | no | GitHub `owner/name` the plugin is updated from |
+| `version` | no | `YY.MM.DDBBB`, written by `release.ps1` |
 
 `run` can be `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (the shared `.venv` Python), `.cmd`/`.bat` or `.exe`. Neither `run` nor `icon` may point outside the plugin folder.
 
@@ -85,6 +89,26 @@ The launcher and every plugin live in separate repositories under the [Parafacto
 ```
 
 Requires the GitHub CLI (`winget install GitHub.cli`), a one-time `gh auth login` and `gh auth setup-git`.
+
+## Updates and releases
+
+Versions are dates with a build number: `YY.MM.DDBBB`, e.g. `26.11.30001` is the first build of 30 November 2026, `26.11.30002` the second one. The launcher's version is in the `VERSION` file, a plugin's in the `version` field of its `plugin.json`.
+
+The launcher checks GitHub Releases in the background at startup (unauthenticated API, no login needed):
+
+- **Launcher:** if the latest release of `update_repo` (`core/config.json`, default `Parafactor-Board/board`) is newer, a green bar offers "Update now". It downloads the release zip, extracts it over the root and restarts. `plugins/`, `.venv/`, `.godot-bin/` and `core/config.json` are kept; only new config keys are added.
+- **Plugins:** a plugin with a `repo` field in its `plugin.json` (e.g. `"repo": "Parafactor-Board/jime"`) gets an "Update: <version>" button when its repository has a newer release.
+- **Install games…:** lists the repositories of `plugin_org` that have the `plugin_topic` topic (defaults: `Parafactor-Board`, `parafactor-plugin`) with their latest release, and installs one into `plugins/<repository name>/`.
+- A folder that is a git working copy (has `.git`) is a developer copy: it is never overwritten, update it with git.
+
+Making a release (needs the GitHub CLI, like `github.ps1`):
+
+```powershell
+.\release.ps1 board "New updater"   # launcher: writes VERSION, commits, tags, pushes, creates the release with the zip
+.\release.ps1 jime "Fixes"          # plugin: writes "version" into plugin.json, same steps, adds the parafactor-plugin topic
+```
+
+The build number continues after today's existing tags. The commit contains every change in the repository (`git add -A`). The zip is `git archive` of the tag, so ignored files (`.venv`, game assets, `settings.json`) are never in it. A fresh machine therefore still needs Python 3.12 with the shared `.venv` (`customtkinter`, `Pillow`, …).
 
 ## Tests
 

@@ -21,7 +21,9 @@ PLUGINS_DIR = ROOT / "plugins"
 CONFIG_FILE = CORE_DIR / "config.json"
 MANIFEST = "plugin.json"
 RUNNABLE = {".ps1", ".py", ".cmd", ".bat", ".exe"}
-DEFAULT_CONFIG = {"name": "ParaFactor Board", "logo": "assets/logo.png", "language": "hu", "appearance": "dark"}
+DEFAULT_CONFIG = {"name": "ParaFactor Board", "logo": "assets/logo.png", "language": "hu", "appearance": "dark",
+                  "update_repo": "Parafactor-Board/board", "plugin_org": "Parafactor-Board",
+                  "plugin_topic": "parafactor-plugin"}
 
 
 @dataclass
@@ -40,6 +42,8 @@ class Plugin:
     name: str = ""
     description: str = ""
     icon: Path | None = None
+    version: str = ""
+    repo: str = ""            # GitHub owner/name, the source of updates
     actions: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -100,6 +104,8 @@ def load_plugin(folder):
     plugin.id = str(data.get("id") or folder.name)
     plugin.name = i18n.pick(data.get("name"))
     plugin.description = i18n.pick(data.get("description"))
+    plugin.version = str(data.get("version") or "")
+    plugin.repo = str(data.get("repo") or "")
     if not plugin.name:
         plugin.name = folder.name
         plugin.errors.append(_("hiányzik a név (name)"))

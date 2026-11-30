@@ -1,16 +1,22 @@
 """Launcher window of the framework (CustomTkinter): logo on top, the installed games (plugins/) below.
+Updates of the framework and the plugins come from GitHub Releases (updater.py), checked in the background.
 
     python core/launcher.py
 """
 
 import ctypes
+import subprocess
 import sys
+import threading
+from pathlib import Path
+from tkinter import messagebox
 
 import customtkinter as ctk
 from PIL import Image
 
 import i18n
 import plugins
+import updater
 from i18n import LANGUAGES, _
 
 APP_ID = "ParaFactor.Board"
@@ -19,6 +25,8 @@ ICON_BOX = (128, 96)
 LOGO_MAX = (560, 160)
 ERROR_FG = ("#b00020", "#ff6b6b")
 DIM_FG = ("gray40", "gray65")
+UPDATE_FG = ("#2e7d32", "#2e7d32")
+UPDATE_HOVER = ("#1b5e20", "#1b5e20")
 
 
 def fit(img, box):
@@ -27,17 +35,45 @@ def fit(img, box):
     return img
 
 
+def run_in_background(root, work, on_done, on_error):
+    """work() in a thread; on_done(result) / on_error(exc) back on the Tk thread (Tk calls are not thread-safe,
+    so the thread only fills the box and the Tk thread polls it)."""
+    box = []
+
+    def target():
+        try:
+            box.append((on_done, work()))
+        except Exception as e:   # network, zip and file errors all end up in the status line
+            box.append((on_error, e))
+
+    def poll():
+        if box:
+            callback, value = box[0]
+            callback(value)
+        else:
+            root.after(100, poll)
+
+    threading.Thread(target=target, daemon=True).start()
+    root.after(100, poll)
+
+
 class Launcher:
     def __init__(self, root):
         self.root = root
         self.cfg = plugins.load_config()
         i18n.set_language(self.cfg.get("language"))
+        self.version = updater.read_version_file(plugins.ROOT)
+        self.dev = updater.is_dev_copy(plugins.ROOT)
+        self.framework_release = None
+        self.plugin_releases = {}      # repo -> latest Release
+        self.busy = False
 
         root.title(self.cfg["name"])
         root.geometry("760x580")
         root.minsize(560, 380)
         root.bind("<F5>", lambda e: self.refresh())
         self.build()
+        root.after(500, self.check_updates)
 
     def build(self):
         for w in self.root.winfo_children():
@@ -51,11 +87,17 @@ class Launcher:
         lang.set(LANGUAGES[i18n.language()])
         lang.pack(side="right", padx=8)
         ctk.CTkLabel(bar, text=_("Nyelv:")).pack(side="right")
+        ctk.CTkButton(bar, text=_("Játékok telepítése…"), width=150,
+                      command=lambda: InstallDialog(self)).pack(side="right", padx=(0, 12))
         self.status = ctk.CTkLabel(bar, text="", text_color=DIM_FG, anchor="w")
         self.status.pack(side="left", fill="x", expand=True)
 
-        self.list = ctk.CTkScrollableFrame(self.root, fg_color="transparent")
-        self.list.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 8))
+        self.body = ctk.CTkFrame(self.root, fg_color="transparent")
+        self.body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 8))
+        self.list = ctk.CTkScrollableFrame(self.body, fg_color="transparent")
+        self.list.pack(fill="both", expand=True)
+        self.banner = None
+        self._banner()
         self.refresh()
 
     def set_language(self, code):
@@ -67,13 +109,32 @@ class Launcher:
 
     def _header(self):
         head = ctk.CTkFrame(self.root, fg_color="transparent")
-        head.pack(side="top", fill="x", padx=16, pady=(18, 8))
+        head.pack(side="top", fill="x", padx=16, pady=(18, 4))
         logo = plugins.CORE_DIR / self.cfg.get("logo", "")
         if self.cfg.get("logo") and logo.is_file():
             img = fit(Image.open(logo), LOGO_MAX)
             ctk.CTkLabel(head, text="", image=ctk.CTkImage(img, img, size=img.size)).pack()
         else:
             ctk.CTkLabel(head, text=self.cfg["name"], font=ctk.CTkFont(size=30, weight="bold")).pack()
+        version = _("Verzió: {v}").format(v=self.version or "–")
+        if self.dev:
+            version += " · " + _("fejlesztői példány (git)")
+        ctk.CTkLabel(head, text=version, text_color=DIM_FG, font=ctk.CTkFont(size=12)).pack()
+
+    def _banner(self):
+        """The 'new version' strip between the header and the list, only while an update is available."""
+        rel = self.framework_release
+        if self.banner is not None:
+            self.banner.destroy()
+            self.banner = None
+        if rel is None or self.dev or not updater.is_newer(rel.version, self.version):
+            return
+        self.banner = ctk.CTkFrame(self.root, fg_color=UPDATE_FG, corner_radius=10)
+        self.banner.pack(side="top", fill="x", padx=16, pady=(4, 0), before=self.body)
+        ctk.CTkLabel(self.banner, text=_("Új verzió érhető el: {v}").format(v=rel.version), text_color="white",
+                     font=ctk.CTkFont(weight="bold")).pack(side="left", padx=12, pady=8)
+        ctk.CTkButton(self.banner, text=_("Frissítés most"), width=130, fg_color="white", text_color="#1b5e20",
+                      hover_color="#e8f5e9", command=self.update_framework).pack(side="right", padx=8, pady=8)
 
     def refresh(self):
         for w in self.list.winfo_children():
@@ -110,7 +171,8 @@ class Launcher:
         desc.grid(row=1, column=1, sticky="ew", padx=(0, 12))
         card.bind("<Configure>", lambda e: desc.configure(wraplength=max(200, e.width - ICON_BOX[0] - 60)))
 
-        if not p.actions:   # an empty CTkFrame would keep its default 200 px height
+        update = self.plugin_update(p)
+        if not p.actions and update is None:   # an empty CTkFrame would keep its default 200 px height
             desc.grid_configure(pady=(0, 12))
             return
         buttons = ctk.CTkFrame(card, fg_color="transparent")
@@ -118,10 +180,20 @@ class Launcher:
         for a in sorted(p.actions, key=lambda a: not a.default):
             ctk.CTkButton(buttons, text=a.label, width=110, command=lambda a=a: self.start(p, a),
                           state="normal" if p.ok else "disabled").pack(side="left", padx=(0, 8))
+        if update is not None:
+            ctk.CTkButton(buttons, text=_("Frissítés: {v}").format(v=update.version), width=110, fg_color=UPDATE_FG,
+                          hover_color=UPDATE_HOVER, command=lambda: self.install_plugin(update, p.name, ask=True)
+                          ).pack(side="left", padx=(0, 8))
 
         if p.ok and p.default_action:
             for w in (card, icon):
                 w.bind("<Double-Button-1>", lambda e: self.start(p, p.default_action))
+
+    def plugin_update(self, p):
+        rel = self.plugin_releases.get(p.repo)
+        if rel is None or updater.is_dev_copy(p.path) or not updater.is_newer(rel.version, p.version):
+            return None
+        return rel
 
     def start(self, p, a):
         try:
@@ -129,6 +201,129 @@ class Launcher:
             self.status.configure(text=_("Elindítva: {name} – {action}").format(name=p.name, action=a.label))
         except OSError as e:
             self.status.configure(text=_("Nem sikerült elindítani ({name} – {action}): {error}").format(name=p.name, action=a.label, error=e))
+
+    # --- updates -------------------------------------------------------------------------------------------
+
+    def check_updates(self):
+        repos = [p.repo for p in plugins.discover() if p.repo and not updater.is_dev_copy(p.path)]
+
+        def work():
+            framework = None if self.dev else updater.latest_release(self.cfg["update_repo"])
+            return framework, {r: rel for r in repos if (rel := updater.latest_release(r)) is not None}
+
+        def done(result):
+            self.framework_release, self.plugin_releases = result
+            self._banner()
+            self.refresh()
+
+        run_in_background(self.root, work, done, lambda e: self.status.configure(
+            text=_("Nem sikerült ellenőrizni a frissítéseket: {error}").format(error=e)))
+
+    def _guard(self):
+        if self.busy:
+            return False
+        self.busy = True
+        self.status.configure(text=_("Letöltés és telepítés…"))
+        return True
+
+    def _failed(self, e):
+        self.busy = False
+        self.status.configure(text=_("Nem sikerült: {error}").format(error=e))
+
+    def update_framework(self):
+        rel = self.framework_release
+        if not messagebox.askyesno(_("Frissítés"), _("A keret frissül erre: {v}. A program utána újraindul. Folytatod?")
+                                   .format(v=rel.version), parent=self.root) or not self._guard():
+            return
+        run_in_background(self.root, lambda: updater.update_framework(plugins.ROOT, rel), lambda _r: self.restart(),
+                          self._failed)
+
+    def restart(self):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=plugins.ROOT)
+        self.root.destroy()
+
+    def install_plugin(self, rel, name, ask=False, then=None):
+        if ask and not messagebox.askyesno(_("Frissítés"), _("{name} frissül erre: {v}. Folytatod?")
+                                           .format(name=name, v=rel.version), parent=self.root):
+            return
+        if not self._guard():
+            return
+
+        def done(_folder):
+            self.busy = False
+            self.plugin_releases[rel.repo] = rel
+            self.refresh()
+            self.status.configure(text=_("Kész: {name} {v}").format(name=name, v=rel.version))
+            if then:
+                then()
+        run_in_background(self.root, lambda: updater.install_plugin(plugins.PLUGINS_DIR, rel), done, self._failed)
+
+
+class InstallDialog:
+    """Installable games: the plugin repos of the organization (topic) with their latest release."""
+
+    def __init__(self, app):
+        self.app = app
+        self.top = ctk.CTkToplevel(app.root)
+        self.top.title(_("Játékok telepítése"))
+        self.top.geometry("600x420")
+        self.top.transient(app.root)
+        if APP_ICON.is_file():   # CTkToplevel sets its own icon after ~200 ms
+            self.top.after(250, lambda: self.top.iconbitmap(str(APP_ICON)))
+        self.list = ctk.CTkScrollableFrame(self.top, fg_color="transparent")
+        self.list.pack(fill="both", expand=True, padx=10, pady=10)
+        self.load()
+
+    def message(self, text, color=DIM_FG):
+        if not self.top.winfo_exists():
+            return
+        for w in self.list.winfo_children():
+            w.destroy()
+        ctk.CTkLabel(self.list, text=text, text_color=color, wraplength=520).pack(pady=40)
+
+    def load(self):
+        self.message(_("Betöltés…"))
+        cfg = self.app.cfg
+
+        def work():
+            repos = updater.catalog(cfg["plugin_org"], cfg["plugin_topic"])
+            return [(repo, desc, updater.latest_release(repo)) for repo, desc in repos]
+
+        run_in_background(self.app.root, work, self.show, lambda e: self.message(
+            _("Nem sikerült: {error}").format(error=e), ERROR_FG))
+
+    def show(self, entries):
+        if not self.top.winfo_exists():
+            return
+        for w in self.list.winfo_children():
+            w.destroy()
+        if not entries:
+            self.message(_("Nincs elérhető játék."))
+            return
+        installed = {p.repo: p for p in plugins.discover() if p.repo}
+        for repo, desc, rel in entries:
+            row = ctk.CTkFrame(self.list, corner_radius=10)
+            row.pack(fill="x", padx=4, pady=4)
+            row.columnconfigure(0, weight=1)
+            name = repo.split("/")[-1]
+            ctk.CTkLabel(row, text=name, font=ctk.CTkFont(size=15, weight="bold"), anchor="w").grid(
+                row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+            ctk.CTkLabel(row, text=desc, text_color=DIM_FG, anchor="w", justify="left", wraplength=380).grid(
+                row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
+            text, state, command = self.button(installed.get(repo), rel, name)
+            ctk.CTkButton(row, text=text, width=150, state=state, command=command).grid(
+                row=0, column=1, rowspan=2, padx=12)
+
+    def button(self, plugin, rel, name):
+        if plugin is not None and updater.is_dev_copy(plugin.path):
+            return _("fejlesztői példány (git)"), "disabled", None
+        if rel is None:
+            return _("Nincs kiadás"), "disabled", None
+        if plugin is None:
+            return _("Telepítés"), "normal", lambda: self.app.install_plugin(rel, name, then=self.load)
+        if updater.is_newer(rel.version, plugin.version):
+            return _("Frissítés: {v}").format(v=rel.version), "normal", lambda: self.app.install_plugin(rel, name, then=self.load)
+        return _("Telepítve ({v})").format(v=plugin.version or "–"), "disabled", None
 
 
 def main():

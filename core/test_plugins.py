@@ -26,7 +26,7 @@ class PluginsTest(unittest.TestCase):
         return folder
 
     def test_valid_plugin(self):
-        self.make("jime", {"name": "Gyűrűk", "icon": "icon.png", "actions": [
+        self.make("jime", {"name": "Gyűrűk", "icon": "icon.png", "version": "26.11.30001", "repo": "Org/jime", "actions": [
             {"id": "a", "label": "Mesélő", "run": "start.ps1"},
             {"id": "b", "label": "3D", "run": "start3d.ps1", "args": ["-Windowed"], "default": True}]},
             files=("start.ps1", "start3d.ps1", "icon.png"))
@@ -36,6 +36,7 @@ class PluginsTest(unittest.TestCase):
         self.assertEqual(p.icon.name, "icon.png")
         self.assertEqual([a.label for a in p.actions], ["Mesélő", "3D"])
         self.assertEqual(p.default_action.id, "b")
+        self.assertEqual((p.version, p.repo), ("26.11.30001", "Org/jime"))
 
     def test_default_action_falls_back_to_first(self):
         self.make("x", {"name": "X", "actions": [{"label": "A", "run": "start.ps1"}]})
@@ -95,8 +96,7 @@ class PluginsTest(unittest.TestCase):
         self.assertEqual(plugins.load_config(self.dir / "nincs.json")["name"], plugins.DEFAULT_CONFIG["name"])
         cfg = self.dir / "config.json"
         cfg.write_text(json.dumps({"name": "Teszt"}), encoding="utf-8")
-        self.assertEqual(plugins.load_config(cfg), {"name": "Teszt", "logo": "assets/logo.png", "language": "hu",
-                                                      "appearance": "dark"})
+        self.assertEqual(plugins.load_config(cfg), {**plugins.DEFAULT_CONFIG, "name": "Teszt"})
 
     def test_save_config_value_keeps_other_keys(self):
         cfg = self.dir / "config.json"
