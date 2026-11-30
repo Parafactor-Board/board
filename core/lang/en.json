@@ -1,0 +1,19 @@
+{
+ "Nem indítható: ": "Cannot start: ",
+ "Frissítés (F5)": "Refresh (F5)",
+ "Nyelv:": "Language:",
+ "{n} játék": "{n} games",
+ "Elindítva: {name} – {action}": "Started: {name} – {action}",
+ ", ebből {n} hibás": ", {n} of them broken",
+ "Nem sikerült elindítani ({name} – {action}): {error}": "Could not start ({name} – {action}): {error}",
+ "Nincs telepített játék.\nMásold a játék mappáját ide: {path}": "No game installed.\nCopy the game's folder here: {path}",
+ "hiányzik a név (name)": "the name is missing (name)",
+ "nincs indítható művelet (actions)": "no startable action (actions)",
+ "a {file} nem JSON objektum": "{file} is not a JSON object",
+ "nincs {file}": "no {file}",
+ "hibás {file}: {error}": "invalid {file}: {error}",
+ "{n}. művelet: kell 'label' és 'run'": "action {n}: needs 'label' and 'run'",
+ "{label}: nem található a plugin mappájában: {run}": "{label}: not found in the plugin folder: {run}",
+ "{label}: ismeretlen fájltípus: {ext}": "{label}: unknown file type: {ext}",
+ "{label}: az 'args' lista legyen": "{label}: 'args' must be a list"
+}

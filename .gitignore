@@ -1,0 +1,9 @@
+# Kozos futtatokornyezet (helyben telepitve)
+.venv/
+.godot-bin/
+
+# A pluginok sajat tarolokban vannak (pl. plugins/jime)
+plugins/
+
+__pycache__/
+*.pyc

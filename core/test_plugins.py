@@ -1,0 +1,132 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import i18n
+import plugins
+
+
+class PluginsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, name, manifest=None, files=("start.ps1",)):
+        folder = self.dir / name
+        folder.mkdir()
+        for f in files:
+            (folder / f).write_text("", encoding="utf-8")
+        if manifest is not None:
+            text = manifest if isinstance(manifest, str) else json.dumps(manifest)
+            (folder / plugins.MANIFEST).write_text(text, encoding="utf-8")
+        return folder
+
+    def test_valid_plugin(self):
+        self.make("jime", {"name": "Gyűrűk", "icon": "icon.png", "actions": [
+            {"id": "a", "label": "Mesélő", "run": "start.ps1"},
+            {"id": "b", "label": "3D", "run": "start3d.ps1", "args": ["-Windowed"], "default": True}]},
+            files=("start.ps1", "start3d.ps1", "icon.png"))
+        [p] = plugins.discover(self.dir)
+        self.assertTrue(p.ok, p.errors)
+        self.assertEqual(p.id, "jime")
+        self.assertEqual(p.icon.name, "icon.png")
+        self.assertEqual([a.label for a in p.actions], ["Mesélő", "3D"])
+        self.assertEqual(p.default_action.id, "b")
+
+    def test_default_action_falls_back_to_first(self):
+        self.make("x", {"name": "X", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.assertEqual(plugins.discover(self.dir)[0].default_action.label, "A")
+
+    def test_missing_icon_is_not_an_error(self):
+        self.make("x", {"name": "X", "icon": "nincs.png", "actions": [{"label": "A", "run": "start.ps1"}]})
+        [p] = plugins.discover(self.dir)
+        self.assertTrue(p.ok)
+        self.assertIsNone(p.icon)
+
+    def test_broken_manifests_are_listed_with_errors(self):
+        self.make("nomanifest")
+        self.make("badjson", "{nem json")
+        self.make("noactions", {"name": "N", "actions": []})
+        self.make("missingrun", {"name": "M", "actions": [{"label": "A", "run": "nincs.ps1"}]})
+        self.make("badtype", {"name": "T", "actions": [{"label": "A", "run": "readme.txt"}]}, files=("readme.txt",))
+        found = {p.path.name: p for p in plugins.discover(self.dir)}
+        self.assertEqual(len(found), 5)
+        for name, p in found.items():
+            self.assertFalse(p.ok, name)
+        self.assertIn("plugin.json", found["nomanifest"].errors[0])
+        self.assertIn("nincs.ps1", found["missingrun"].errors[0])
+
+    def test_run_outside_plugin_folder_is_rejected(self):
+        (self.dir / "kivul.ps1").write_text("", encoding="utf-8")
+        self.make("x", {"name": "X", "actions": [{"label": "A", "run": "../kivul.ps1"}]})
+        [p] = plugins.discover(self.dir)
+        self.assertFalse(p.ok)
+
+    def test_hidden_folders_and_sorting(self):
+        self.make("_sablon", {"name": "Sablon", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.make(".rejtett", {"name": "Rejtett", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.make("b", {"name": "catan", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.make("a", {"name": "Gyűrűk", "actions": [{"label": "A", "run": "start.ps1"}]})
+        self.assertEqual([p.name for p in plugins.discover(self.dir)], ["catan", "Gyűrűk"])
+
+    def test_missing_plugins_dir(self):
+        self.assertEqual(plugins.discover(self.dir / "nincs"), [])
+
+    def test_command_per_file_type(self):
+        root = self.dir / "root"
+        (root / ".venv" / "Scripts").mkdir(parents=True)
+        (root / ".venv" / "Scripts" / "python.exe").write_text("", encoding="utf-8")
+        folder = self.dir / "p"
+        cases = {"s.ps1": "powershell", "s.py": str(root / ".venv" / "Scripts" / "python.exe"), "s.cmd": "cmd"}
+        for name, first in cases.items():
+            a = plugins.Action(id="a", label="A", run=folder / name, args=["-X"])
+            cmd = plugins.command(a, root)
+            self.assertEqual(cmd[0], first)
+            self.assertIn(str(folder / name), cmd)
+            self.assertEqual(cmd[-1], "-X")
+        exe = plugins.Action(id="a", label="A", run=folder / "g.exe")
+        self.assertEqual(plugins.command(exe, root), [str(folder / "g.exe")])
+
+    def test_config_defaults(self):
+        self.assertEqual(plugins.load_config(self.dir / "nincs.json")["name"], plugins.DEFAULT_CONFIG["name"])
+        cfg = self.dir / "config.json"
+        cfg.write_text(json.dumps({"name": "Teszt"}), encoding="utf-8")
+        self.assertEqual(plugins.load_config(cfg), {"name": "Teszt", "logo": "assets/logo.png", "language": "hu",
+                                                      "appearance": "dark"})
+
+    def test_save_config_value_keeps_other_keys(self):
+        cfg = self.dir / "config.json"
+        cfg.write_text(json.dumps({"name": "Teszt"}), encoding="utf-8")
+        plugins.save_config_value("language", "de", cfg)
+        self.assertEqual(json.loads(cfg.read_text(encoding="utf-8")), {"name": "Teszt", "language": "de"})
+
+    def test_localized_manifest_texts(self):
+        self.make("x", {"name": {"hu": "Gyűrűk", "en": "Rings"}, "description": "csak magyar",
+                        "actions": [{"label": {"hu": "Indítás", "de": "Start"}, "run": "start.ps1"}]})
+        try:
+            i18n.set_language("en")
+            [p] = plugins.discover(self.dir)
+            self.assertEqual((p.name, p.description, p.actions[0].label), ("Rings", "csak magyar", "Indítás"))
+            i18n.set_language("de")
+            self.assertEqual(plugins.discover(self.dir)[0].actions[0].label, "Start")
+        finally:
+            i18n.set_language("hu")
+
+    def test_pick(self):
+        self.assertEqual(i18n.pick({"en": "A"}, "hu"), "A")
+        self.assertEqual(i18n.pick(None), "")
+        self.assertEqual(i18n.pick("szöveg", "en"), "szöveg")
+
+    def test_real_jime_manifest(self):
+        p = plugins.load_plugin(plugins.PLUGINS_DIR / "jime")
+        self.assertTrue(p.ok, p.errors)
+        self.assertIsNotNone(p.icon)
+        self.assertEqual(p.default_action.run.name, "start.ps1")
+
+
+if __name__ == "__main__":
+    unittest.main()
