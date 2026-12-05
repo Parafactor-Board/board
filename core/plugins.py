@@ -201,13 +201,20 @@ def command(action, root=ROOT):
     return script_command(action.run, action.args, root)
 
 
-def _env(root):
-    return dict(os.environ, KERET_ROOT=str(Path(root)), KERET_LANG=i18n.language())
+def _env(root, config_file=CONFIG_FILE):
+    """KERET_ROOT, KERET_LANG, and KERET_TABLE_SCREEN (JSON, table_screen.py) when a table screen is set."""
+    import table_screen   # tkinter / customtkinter, only needed when something is started
+    env = dict(os.environ, KERET_ROOT=str(Path(root)), KERET_LANG=i18n.language())
+    env.pop("KERET_TABLE_SCREEN", None)
+    screen = table_screen.env_value(load_config(config_file).get("table_screen"))
+    if screen:
+        env["KERET_TABLE_SCREEN"] = screen
+    return env
 
 
 def launch(plugin, action, root=ROOT):
     """Start the action in its own console, in the plugin folder; KERET_ROOT points at the shared .venv/.godot-bin,
-    KERET_LANG is the launcher's language. A changed or not-yet-installed requirements.txt is installed first,
+    KERET_LANG is the launcher's language, KERET_TABLE_SCREEN the table screen's visible part. A changed or not-yet-installed requirements.txt is installed first,
     in the same console."""
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
     cmd = command(action, root)

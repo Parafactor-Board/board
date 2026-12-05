@@ -17,6 +17,7 @@ from PIL import Image
 
 import i18n
 import plugins
+import table_screen
 import updater
 from i18n import LANGUAGES, _
 
@@ -162,6 +163,9 @@ class Launcher:
         install = _("Játékok telepítése…")
         ctk.CTkButton(controls, text=install, width=text_width(install),
                       command=lambda: InstallDialog(self)).pack(side="right", padx=(0, 12))
+        screen = _("Asztali kijelző…")
+        ctk.CTkButton(controls, text=screen, width=text_width(screen),
+                      command=self.open_table_screen).pack(side="right", padx=(0, 8))
 
         self.body = ctk.CTkFrame(self.root, fg_color="transparent")
         self.body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 8))
@@ -170,6 +174,15 @@ class Launcher:
         self.banner = None
         self._banner()
         self.refresh()
+
+    def open_table_screen(self):
+        def changed(value):
+            plugins.save_config_value("table_screen", value)
+            self.cfg["table_screen"] = value
+            self.status.configure(text=_("Asztali kijelző mentve; az ezután indított játékok már ezt kapják.")
+                                  if value else _("Asztali kijelző törölve."))
+        table_screen.TableScreenDialog(self.root, self.cfg.get("table_screen"), changed,
+                                       icon=APP_ICON if APP_ICON.is_file() else None)
 
     def set_language(self, code):
         """Saved to config.json; the games started from now on get it as KERET_LANG."""

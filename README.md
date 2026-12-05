@@ -101,6 +101,27 @@ The launcher language is chosen in the "Language" box at the bottom: Hungarian, 
 - In `plugin.json`, `name`, `description` and an action's `label` can be a plain string or a per-language object: `{"hu": "Útitárs", "en": "Companion"}`. If the launcher's language is missing, the Hungarian text is used, otherwise the first one.
 - Missing or unused translations (including the JiME plugin's) are listed by `.venv\Scripts\python.exe plugins\jime\tools\i18n_keys.py`; `--update` adds the missing keys as empty entries.
 
+## Table screen
+
+A monitor built into a table is usually partly covered by the table's frame, and not evenly on every side. **Table screen…** at the bottom of the launcher sets this up once:
+
+1. Choose which monitor is the table screen (**Identify** shows a big number on every monitor).
+2. **Set edges…** opens a full-screen view on it with four yellow lines. Drag each line (mouse or touch) to where the cover begins, so that the line and its triangle just stay visible; the red part is the covered area. Keys: `Tab` next edge, arrows move it (`Shift`: 10 pixels), `Enter` save, `Esc` cancel.
+
+It is saved in `config.json` as `table_screen`: the monitor's device name and how much of each edge is covered, as a fraction of the monitor's size (so it stays right after a resolution or scaling change).
+
+Every action and status script of a plugin gets it in the `KERET_TABLE_SCREEN` environment variable (missing if no table screen is set):
+
+```json
+{"device": "\\\\.\\DISPLAY2", "connected": true,
+ "monitor": [2560, 0, 3840, 2160],
+ "visible": [2656, 108, 3360, 2052],
+ "insets": {"left": 0.025, "top": 0.05, "right": 0.1, "bottom": 0.0},
+ "desktop_origin": [-1440, -758]}
+```
+
+`monitor` and `visible` are `[x, y, width, height]` in physical desktop pixels, the monitor looked up again by its device name at start. `desktop_origin` is the top-left corner of all monitors together: engines that count from there (Godot does) subtract it. A plugin that is not DPI aware, or that uses its own monitor list, should apply the `insets` fractions to its own rectangle of the same `device`. `connected` is false when that monitor is not plugged in; the rectangles are then the ones saved during setup.
+
 ## GitHub
 
 The launcher and every plugin live in separate repositories under the [Parafactor-Board](https://github.com/Parafactor-Board) organization: the launcher is `board`, a plugin is named after its folder (e.g. `jime`). The root `.gitignore` skips `plugins/`; every plugin has its own `.git`.
