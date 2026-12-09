@@ -120,6 +120,11 @@ try {
     Write-Host (T "Csomagok telepítése...") -ForegroundColor Cyan
     & $venvPython -m pip install --disable-pip-version-check -r $requirements
     if ($LASTEXITCODE -ne 0) { throw (T "A csomagok telepítése nem sikerült (van internetkapcsolat?).") }
+    # Python's own HTTPS check knows only the root certificates already on the machine, a fresh Windows downloads
+    # them when first needed (CERTIFICATE_VERIFY_FAILED). truststore checks through Windows; this .pth turns it on
+    # in every program of the .venv, the plugins included.
+    $pth = "import importlib.util as u; u.find_spec('truststore') and __import__('truststore').inject_into_ssl()"
+    Set-Content (Join-Path $venv "Lib\site-packages\parafactor_truststore.pth") $pth -Encoding ascii
     Copy-Item $requirements $stamp -Force
     Write-Host (T "Kész.") -ForegroundColor Green
 }

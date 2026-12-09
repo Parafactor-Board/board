@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import plugins
 import table_screen as ts
@@ -38,11 +39,14 @@ class TableScreenTest(unittest.TestCase):
 
     def test_env_passed_to_plugins(self):
         d = Path(tempfile.mkdtemp())
+        cfg = d / "config.json"
+        load = plugins.load_config
+        # without the release's core/config.json, which in a developer copy is this machine's own settings
         try:
-            cfg = d / "config.json"
-            self.assertNotIn("KERET_TABLE_SCREEN", plugins._env(d, cfg))
-            plugins.save_config_value("table_screen", ts.entry(MON, ts.DEFAULT_INSETS), cfg)
-            data = json.loads(plugins._env(d, cfg)["KERET_TABLE_SCREEN"])
+            with mock.patch.object(plugins, "load_config", lambda path: load(path, defaults=None)):
+                self.assertNotIn("KERET_TABLE_SCREEN", plugins._env(d, cfg))
+                plugins.save_config_value("table_screen", ts.entry(MON, ts.DEFAULT_INSETS), cfg)
+                data = json.loads(plugins._env(d, cfg)["KERET_TABLE_SCREEN"])
             self.assertEqual(data["device"], MON["device"])
             self.assertEqual(set(data), {"device", "connected", "monitor", "visible", "insets", "desktop_origin"})
         finally:
