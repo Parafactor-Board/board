@@ -8,7 +8,7 @@ The launcher and the JiME Companion window use CustomTkinter. The launcher's pac
 
 ## Installing
 
-Download `ParaFactor-Board-Setup-<version>.exe` from the [latest release](https://github.com/Parafactor-Board/board/releases/latest) and run it. It asks whether to install for all users (into `Program Files`, needs admin rights) or only for you (into `%LOCALAPPDATA%\Programs`, no admin rights), and adds a Start menu and an optional desktop shortcut. Python itself is not part of the installer, the first start sets it up (see below).
+Download `ParaFactor-Board-Setup-<version>.exe` from the [latest release](https://github.com/Parafactor-Board/board/releases/latest) and run it. It asks whether to install for all users (into `Program Files`, needs admin rights) or only for you (into `%LOCALAPPDATA%\Programs`, no admin rights), and adds a Start menu and an optional desktop shortcut. If the Microsoft Visual C++ runtime is missing (a fresh Windows; Python brings only part of it, native packages of plugins such as UnityPy's `astc_encoder` need `MSVCP140.dll`), the installer downloads `vc_redist.x64.exe` from Microsoft and installs it quietly; a failure is reported but does not stop the install. Python itself is not part of the installer, the first start sets it up (see below).
 
 An installed copy keeps the program and the data apart:
 
@@ -192,6 +192,7 @@ This program will not transfer any information to other networked systems unless
 
 Everything else happens only on request:
 
+- the installer downloads the Microsoft Visual C++ runtime from Microsoft, only when it is missing;
 - the first start installs Python 3.12 (winget or python.org) and the packages of `core/requirements.txt` (PyPI), after asking;
 - "Update now", "Install games…" and a plugin's update button download from GitHub;
 - before a plugin action, the packages of the plugin's `requirements.txt` are installed from PyPI.

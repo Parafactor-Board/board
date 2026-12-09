@@ -71,6 +71,20 @@ fr.DeleteUserData=Supprimer aussi les données utilisateur (environnement Python
 es.DeleteUserData=¿Borrar también los datos de usuario (entorno de Python, juegos instalados, datos de juego, ajustes)?%n%n%1
 it.DeleteUserData=Eliminare anche i dati utente (ambiente Python, giochi installati, dati di gioco, impostazioni)?%n%n%1
 pl.DeleteUserData=Usunąć też dane użytkownika (środowisko Python, zainstalowane gry, dane gier, ustawienia)?%n%n%1
+hu.InstallingVCRedist=Microsoft Visual C++ futtatókörnyezet letöltése és telepítése...
+en.InstallingVCRedist=Downloading and installing the Microsoft Visual C++ runtime...
+de.InstallingVCRedist=Microsoft Visual C++ Runtime wird heruntergeladen und installiert...
+fr.InstallingVCRedist=Téléchargement et installation du runtime Microsoft Visual C++...
+es.InstallingVCRedist=Descargando e instalando el runtime de Microsoft Visual C++...
+it.InstallingVCRedist=Download e installazione del runtime Microsoft Visual C++...
+pl.InstallingVCRedist=Pobieranie i instalowanie środowiska Microsoft Visual C++...
+hu.VCRedistFailed=A Microsoft Visual C++ futtatókörnyezet nem települt (%1). Egyes játékadat-eszközök nélküle nem indulnak; kézzel: https://aka.ms/vs/17/release/vc_redist.x64.exe
+en.VCRedistFailed=The Microsoft Visual C++ runtime was not installed (%1). Some game data tools do not start without it; manually: https://aka.ms/vs/17/release/vc_redist.x64.exe
+de.VCRedistFailed=Die Microsoft Visual C++ Runtime wurde nicht installiert (%1). Manche Spieldaten-Werkzeuge starten ohne sie nicht; manuell: https://aka.ms/vs/17/release/vc_redist.x64.exe
+fr.VCRedistFailed=Le runtime Microsoft Visual C++ n'a pas été installé (%1). Certains outils de données de jeu ne démarrent pas sans lui ; manuellement : https://aka.ms/vs/17/release/vc_redist.x64.exe
+es.VCRedistFailed=No se instaló el runtime de Microsoft Visual C++ (%1). Algunas herramientas de datos de juego no arrancan sin él; manualmente: https://aka.ms/vs/17/release/vc_redist.x64.exe
+it.VCRedistFailed=Il runtime Microsoft Visual C++ non è stato installato (%1). Alcuni strumenti dei dati di gioco non partono senza; manualmente: https://aka.ms/vs/17/release/vc_redist.x64.exe
+pl.VCRedistFailed=Środowisko Microsoft Visual C++ nie zostało zainstalowane (%1). Niektóre narzędzia danych gier bez niego nie działają; ręcznie: https://aka.ms/vs/17/release/vc_redist.x64.exe
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -101,6 +115,36 @@ Type: filesandordirs; Name: "{app}\core"
 [Code]
 const
   OldUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#OldAppGuid}_is1';
+  VCRedistKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  VCRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
+
+{ Python brings only VCRUNTIME140; native packages of the plugins (e.g. UnityPy's astc_encoder) also need MSVCP140,
+  the rest of the Visual C++ runtime, which a fresh Windows does not have. }
+function VCRedistInstalled(): Boolean;
+var
+  Installed: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM64, VCRedistKey, 'Installed', Installed) and (Installed = 1);
+end;
+
+{ Downloaded only when missing; a failure is reported but does not stop the install. vc_redist asks for admin
+  rights itself when this is a per-user install. 1638: a newer one is there, 3010: needs a restart. }
+procedure InstallVCRedist();
+var
+  Code: Integer;
+begin
+  if VCRedistInstalled() then
+    Exit;
+  WizardForm.StatusLabel.Caption := CustomMessage('InstallingVCRedist');
+  try
+    DownloadTemporaryFile(VCRedistUrl, 'vc_redist.x64.exe', '', nil);
+    if not ShellExec('', ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE,
+                     ewWaitUntilTerminated, Code) or not ((Code = 0) or (Code = 1638) or (Code = 3010)) then
+      SuppressibleMsgBox(FmtMessage(CustomMessage('VCRedistFailed'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
+  except
+    SuppressibleMsgBox(FmtMessage(CustomMessage('VCRedistFailed'), [GetExceptionMessage]), mbError, MB_OK, IDOK);
+  end;
+end;
 
 { Its uninstaller removes the old program files from the data folder and keeps plugins\ (the user's games). }
 procedure RemoveOldPerUserInstall();
@@ -115,7 +159,9 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
-    RemoveOldPerUserInstall();
+    RemoveOldPerUserInstall()
+  else if CurStep = ssPostInstall then
+    InstallVCRedist();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
