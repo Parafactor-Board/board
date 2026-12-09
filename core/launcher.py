@@ -474,6 +474,8 @@ class InstallDialog:
 
 
 def main():
+    # 26.12.09001 turned truststore on globally in the .venv with this file, which breaks pip (plugin packages)
+    (Path(sys.prefix) / "Lib" / "site-packages" / "parafactor_truststore.pth").unlink(missing_ok=True)
     if sys.platform == "win32":   # own taskbar group and icon instead of pythonw.exe's
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     ctk.set_appearance_mode(plugins.load_config().get("appearance", "dark"))

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import tempfile
 import urllib.error
 import urllib.request
@@ -66,9 +67,20 @@ def read_version_file(root):
         return ""
 
 
+def ssl_context():
+    """HTTPS checked through Windows (truststore): a fresh Windows downloads a missing root certificate only when
+    Windows itself checks, Python's own check fails there with CERTIFICATE_VERIFY_FAILED. Not injected globally,
+    that breaks pip's own truststore in the same process."""
+    try:
+        import truststore
+    except ImportError:
+        return ssl.create_default_context()
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def _get_json(url):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "ParaFactor-Board"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -106,7 +118,7 @@ def catalog(org, topic):
 
 def download(url, dest):
     req = urllib.request.Request(url, headers={"User-Agent": "ParaFactor-Board"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r, open(dest, "wb") as f:
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as r, open(dest, "wb") as f:
         shutil.copyfileobj(r, f)
     return Path(dest)
 
