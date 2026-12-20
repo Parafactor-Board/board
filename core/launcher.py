@@ -9,13 +9,15 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+from datetime import date
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 from PIL import Image
 
 import i18n
+import plugin_transfer
 import plugins
 import table_screen
 import updater
@@ -123,6 +125,7 @@ class Launcher:
         self.framework_release = None
         self.plugin_releases = {}      # repo -> latest Release
         self.busy = False
+        self.transferring = False
         self.found = []
         self.action_status = {}        # plugin folder -> {action id: (state, text)} from its status script
         self.status_busy, self.status_again = set(), set()
@@ -132,6 +135,7 @@ class Launcher:
         root.geometry("1040x620")
         root.minsize(720, 420)
         root.bind("<F5>", lambda e: self.refresh())
+        root.protocol("WM_DELETE_WINDOW", lambda: None if self.transferring else root.destroy())
         self.build()
         if self.cfg.get("check_updates", True):   # the only network access the launcher makes on its own
             root.after(500, self.check_updates)
@@ -221,6 +225,8 @@ class Launcher:
                       hover_color="#e8f5e9", command=self.update_framework).pack(side="right", padx=8, pady=8)
 
     def refresh(self):
+        if self.transferring:
+            return
         found = self.found = plugins.discover()
         self._draw()
         broken = sum(not p.ok for p in found)
@@ -257,9 +263,17 @@ class Launcher:
         title = ctk.CTkLabel(card, text=p.name, font=ctk.CTkFont(size=17, weight="bold"), anchor="w",
                              justify="left", text_color=None if p.ok else DIM_FG)
         title.grid(row=0, column=1, sticky="ew", padx=(0, 12), pady=(12, 0))
+        if p.ok and p.id in plugin_transfer.SUPPORTED:
+            transfer = ctk.CTkFrame(card, fg_color="transparent")
+            transfer.grid(row=0, column=2, sticky="ne", padx=(0, 12), pady=(10, 0))
+            for importing, label in ((False, _("Export…")), (True, _("Import…"))):
+                ctk.CTkButton(transfer, text=label, width=text_width(label, pad=24), height=26,
+                              fg_color="transparent", border_width=1, border_color=("gray65", "gray42"),
+                              text_color=("gray20", "gray90"), hover_color=("gray81", "gray28"),
+                              command=lambda mode=importing: self.transfer(p, mode)).pack(side="left", padx=(6, 0))
         text = p.description if p.ok else _("Nem indítható: ") + "; ".join(p.errors)
         desc = ctk.CTkLabel(card, text=text, anchor="w", justify="left", text_color=DIM_FG if p.ok else ERROR_FG)
-        desc.grid(row=1, column=1, sticky="ew", padx=(0, 12))
+        desc.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(0, 12))
 
         def fit_label(event, label):
             if event.widget is not label:
@@ -276,7 +290,7 @@ class Launcher:
             desc.grid_configure(pady=(0, 12))
             return
         buttons = ctk.CTkFrame(card, fg_color="transparent")
-        buttons.grid(row=2, column=1, sticky="ew", padx=(0, 12), pady=(8, 6))
+        buttons.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(0, 12), pady=(8, 6))
         status = self.action_status.get(str(p.path), {}) if p.ok else {}
         for a in sorted(p.actions, key=lambda a: not a.default):
             col = ctk.CTkFrame(buttons, fg_color="transparent")
@@ -305,6 +319,8 @@ class Launcher:
         return rel
 
     def start(self, p, a):
+        if self.transferring:
+            return
         try:
             proc = plugins.launch(p, a)
             self.status.configure(text=_("Elindítva: {name} – {action}").format(name=p.name, action=a.label))
@@ -347,6 +363,77 @@ class Launcher:
             finish(None)
 
         run_in_background(self.root, lambda: plugins.read_status(p), finish, failed)
+
+    def transfer(self, p, importing):
+        if self.busy:
+            return
+        title = (_("Import…") if importing else _("Export…")) + " – " + p.name
+        if any(game.path == p.path and proc.poll() is None for game, proc in self.running):
+            messagebox.showwarning(title, _("Előbb zárd be a játékot és a hozzá tartozó ablakokat."), parent=self.root)
+            return
+        options = dict(parent=self.root, title=title, filetypes=[(_("Játékadatok"), "*.zip")])
+        if importing:
+            path = filedialog.askopenfilename(**options)
+            if not path or not messagebox.askyesno(
+                    title, _("Csak saját, megbízható csomagot válassz. Zárd be a játékot és az Útitársat.\n\n"
+                             "Az azonos nevű fájlok és adatbázisok helyére az importáltak kerülnek. "
+                             "Az eredetiekről biztonsági másolat készül. Folytatod?"),
+                    default="no", parent=self.root):
+                return
+        else:
+            path = filedialog.asksaveasfilename(**options, defaultextension=".zip",
+                                                initialfile=f"{p.id}-{date.today()}.zip")
+            if not path:
+                return
+        self.busy = self.transferring = True
+        dialog = ctk.CTkToplevel(self.root)
+        dialog.title(title)
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+        dialog.grab_set()
+        ctk.CTkLabel(dialog, text=p.name, font=ctk.CTkFont(size=16, weight="bold"),
+                     wraplength=420).pack(padx=24, pady=(20, 6))
+        label = _("Importálás…") if importing else _("Exportálás…")
+        status = ctk.CTkLabel(dialog, text=label)
+        status.pack()
+        bar = ctk.CTkProgressBar(dialog, width=400)
+        bar.pack(padx=24, pady=(8, 22))
+        bar.set(0)
+        fraction = 0
+
+        def progress(value):
+            nonlocal fraction
+            fraction = value
+
+        def update():
+            if dialog.winfo_exists():
+                status.configure(text=f"{label}  {fraction:.0%}")
+                bar.set(fraction)
+                self.root.after(150, update)
+
+        def finish(result=None, error=None):
+            self.busy = self.transferring = False
+            dialog.destroy()
+            if error is not None:
+                messagebox.showerror(title, _("Nem sikerült: {error}").format(error=error), parent=self.root)
+                return
+            if importing:
+                self.refresh()
+            note = _("Kész: {n} fájl.").format(n=result.count)
+            if not importing:
+                note += f"\n{path}\n\n" + _("A csomag nem tartalmaz API-kulcsokat és jelszavakat.")
+            if result.backup:
+                note += "\n\n" + _("A lecserélt fájlok mentése:") + f"\n{result.backup}"
+            if result.missing:
+                note += "\n\n" + _("Hiányzó forrásfájlok: {n}.").format(n=result.missing)
+            show = messagebox.showwarning if result.missing else messagebox.showinfo
+            show(title, note, parent=self.root)
+
+        update()
+        transfer = plugin_transfer.import_data if importing else plugin_transfer.export_data
+        run_in_background(self.root, lambda: transfer(p, plugins.ROOT, path, progress),
+                          finish, lambda exc: finish(error=exc))
 
     # --- updates -------------------------------------------------------------------------------------------
 

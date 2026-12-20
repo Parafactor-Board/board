@@ -5,5 +5,15 @@
 # A pluginok sajat tarolokban vannak (pl. plugins/jime)
 plugins/
 
+# Local atlases and the user's scanned originals
+/userdata/
+jime-*.zip
+sleeping-gods-*.zip
+/tmp/*.pdf
+/tmp/*.jpg
+/tmp/*.jpeg
+/tmp/*.png
+/tmp/*.webp
+
 __pycache__/
 *.pyc

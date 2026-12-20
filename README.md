@@ -1,6 +1,6 @@
 # ParaFactor Board
 
-A launcher for board game companion apps. The window shows the logo on top and the installed games below. Every game is a plugin in the `plugins/` folder. The first plugin is *The Lord of the Rings: Journeys in Middle-earth* ([Parafactor-Board/jime](https://github.com/Parafactor-Board/jime), installed as `plugins/jime/`).
+A Windows launcher for board game companion apps. Choose **Install games…** to add [The Lord of the Rings: Journeys in Middle-earth](https://github.com/Parafactor-Board/jime) or [Sleeping Gods](https://github.com/Parafactor-Board/sleeping-gods). Each game has its own folder under `plugins/`.
 
 The window title comes from the `name` field of `core/config.json`. Logo: the `logo` field (default `core/assets/logo.png`); if the file is missing, the name is shown as text. Appearance: the `appearance` field (`dark`, `light` or `system`).
 
@@ -41,6 +41,18 @@ Starting the launcher manually:
 - `F5` or "Refresh" rescans `plugins/`, so a newly copied game appears without restarting.
 - A broken plugin is shown greyed out with the error in red, and its buttons are disabled.
 
+## Moving game data to another computer
+
+Use ParaFactor Board 26.12.20001 or later on both computers. Close the game and its companion windows first.
+
+1. Click **Export…** on a game card and save the ZIP. Each game has its own archive.
+2. Install the same plugin on the other computer. Click **Import…** on its card and select your ZIP.
+3. Check the import summary. Files and databases with matching names are backed up under `userdata/backups/` and replaced, not merged. Other files are left in place.
+
+The ZIP contains game data and plugin preferences, not the plugin itself. For Sleeping Gods, keep the original scans available during export so the editor can display them on the new computer. For Journeys in Middle-earth, the archive includes generated 2D and 3D assets, the companion database and custom pronunciation entries. The game, its mod and the Godot runtime are installed separately.
+
+Keep archives private and only import ones you trust. They can contain scans, game material and voice recordings. Passwords, API keys and the launcher's display settings stay on the original computer.
+
 ## Layout
 
 | Path | Purpose |
@@ -48,6 +60,7 @@ Starting the launcher manually:
 | `ParaFactor Board.exe` | starter (source: `core/indito/`) |
 | `core/launcher.py` | the launcher window (CustomTkinter) |
 | `core/plugins.py` | plugin discovery, manifest validation, launching |
+| `core/plugin_transfer.py` | export and import of per-game data archives |
 | `core/updater.py` | versions, GitHub Releases, downloading and installing updates |
 | `core/config.json` | name, logo, language, appearance and update sources |
 | `core/setup.ps1`, `core/requirements.txt` | first-start setup: Python 3.12, `.venv`, the launcher's packages |
