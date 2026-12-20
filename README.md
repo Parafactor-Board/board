@@ -43,13 +43,15 @@ Starting the launcher manually:
 
 ## Moving game data to another computer
 
-Use ParaFactor Board 26.12.20001 or later on both computers. Close the game and its companion windows first.
+Close the game and its companion windows first. Use a launcher that shows **Export…** and **Import…** on the game's card on both computers. Support for Sleeping Gods and Journeys in Middle-earth starts at 26.12.20001.
 
 1. Click **Export…** on a game card and save the ZIP. Each game has its own archive.
 2. Install the same plugin on the other computer. Click **Import…** on its card and select your ZIP.
 3. Check the import summary. Files and databases with matching names are backed up under `userdata/backups/` and replaced, not merged. Other files are left in place.
 
 The ZIP contains game data and plugin preferences, not the plugin itself. For Sleeping Gods, keep the original scans available during export so the editor can display them on the new computer. For Journeys in Middle-earth, the archive includes generated 2D and 3D assets, the companion database and custom pronunciation entries. The game, its mod and the Godot runtime are installed separately.
+
+For [Hogwarts Battle](https://github.com/Parafactor-Board/hogwarts-battle), the ZIP includes the selected backgrounds, local gallery, last location, card sizes, both board views and saved playlist links. The original images are not needed on the new computer. The AI model cache and previous backups stay on the original computer.
 
 Keep archives private and only import ones you trust. They can contain scans, game material and voice recordings. Passwords, API keys and the launcher's display settings stay on the original computer.
 

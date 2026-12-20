@@ -7,6 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image, PngImagePlugin
+
 import plugin_transfer as transfer
 from plugins import Plugin
 
@@ -27,6 +29,62 @@ class TransferTests(unittest.TestCase):
 
     def games(self, game):
         return (Plugin(game, root / "plugins" / game) for root in (self.root, self.other))
+
+    def test_hogwarts_gallery_settings_and_backup(self):
+        src, dst = self.games("hogwarts-battle")
+        data = self.root / "userdata" / src.id
+        imported = self.other / "userdata" / dst.id
+        settings = {"location.json": 20, "cards.json": [[96, 72], [75, 75], [63.5, 88]],
+                    "display.json": {"zoom": 90, "x": 0.1, "y": 0.2},
+                    "table.json": {"zoom": 110, "x": 0.4, "y": 0.3},
+                    "playlists.json": [{"name": "Zene", "url": "https://www.youtube.com/playlist?list=PL123"}]}
+        for name, value in settings.items():
+            put(data / name, value)
+        active = "backgrounds/film/7-4.png"
+        still = "backgrounds/stills/7-4/" + "a"*64 + ".png"
+        image = Image.new("RGB", (1920, 1440), "navy")
+        meta = PngImagePlugin.PngInfo()
+        meta.add_itxt("credit", json.dumps({"title": "saját.png", "local": True}))
+        for name in (active, still, "backgrounds/2-1.png", "backgrounds/7-4.png"):
+            (data / name).parent.mkdir(parents=True, exist_ok=True)
+            image.save(data / name, pnginfo=meta)
+        image.save(data / "backgrounds/1-1.png")
+        for name in ("clip/tokenizer.json", "clip/onnx/model.onnx", "voices/model.onnx",
+                     "backups/old/location.json", "backgrounds/film/temp/1-2.png",
+                     "backgrounds/stills/1-1/other.png", "backgrounds/film/script.py", "config.json"):
+            put(data / name, "excluded")
+        put(imported / active, "old")
+        put(imported / "clip/tokenizer.json", "keep")
+        put(imported / "location.json", 1)
+        result = transfer.export_data(src, self.root, self.zip)
+        expected = set(settings) | {active, still, "backgrounds/film/2-1.png"}
+        self.assertEqual((result.count, result.missing), (len(expected), 0))
+        with zipfile.ZipFile(self.zip) as z:
+            self.assertEqual(set(z.namelist()), expected | {"board.json"})
+        result = transfer.import_data(dst, self.other, self.zip)
+        self.assertEqual((result.backup / active).read_text(), "old")
+        self.assertEqual((result.backup / "location.json").read_text(), "1")
+        self.assertEqual((imported / "clip/tokenizer.json").read_text(), "keep")
+        for name in set(settings) | {active, still}:
+            self.assertEqual((imported / name).read_bytes(), (data / name).read_bytes())
+        self.assertEqual((imported / "backgrounds/film/2-1.png").read_bytes(),
+                         (data / "backgrounds/2-1.png").read_bytes())
+        self.assertEqual(transfer.export_data(dst, self.other, self.zip).count, len(expected))
+
+    def test_hogwarts_invalid_archive_leaves_local_settings_intact(self):
+        _, dst = self.games("hogwarts-battle")
+        original = put(self.other / "userdata" / dst.id / "location.json", 7)
+        for name, value in (("clip/model.onnx", b"private"), ("backgrounds/film/2-3.png", b"broken"),
+                            ("playlists.json", b"{}"), ("cards.json", b"[]"), ("table.json", b"null")):
+            with self.subTest(name=name):
+                with zipfile.ZipFile(self.zip, "w") as z:
+                    files = {"location.json": 1, name: len(value)}
+                    z.writestr("board.json", json.dumps(dict(format=transfer.FORMAT, plugin=dst.id, files=files)))
+                    z.writestr("location.json", b"0")
+                    z.writestr(name, value)
+                with self.assertRaises((ValueError, OSError)):
+                    transfer.import_data(dst, self.other, self.zip)
+                self.assertEqual(original.read_text(), "7")
 
     def test_book_scans_pins_selections_and_layers_survive_two_moves(self):
         src, dst = self.games("sleeping-gods")

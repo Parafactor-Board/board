@@ -9,11 +9,13 @@ plugins/
 /userdata/
 jime-*.zip
 sleeping-gods-*.zip
+hogwarts-battle-*.zip
 /tmp/*.pdf
 /tmp/*.jpg
 /tmp/*.jpeg
 /tmp/*.png
 /tmp/*.webp
+/tmp/*.avif
 
 __pycache__/
 *.pyc

@@ -1,6 +1,7 @@
-"""Portable, data-only archives for the two companions. Never unpack into a live plugin."""
+"""Portable, data-only archives for companions. Never unpack into a live plugin."""
 
 import json
+import math
 import os
 import re
 import shutil
@@ -15,12 +16,15 @@ from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
+from PIL import Image
+
 from i18n import _
 
 
 JIME = "jime"
 GODS = "sleeping-gods"
-SUPPORTED = (JIME, GODS)
+HOGWARTS = "hogwarts-battle"
+SUPPORTED = (JIME, GODS, HOGWARTS)
 FORMAT = "ParaFactor Board / 1"
 MANIFEST = "board.json"
 DATABASE = {GODS: "stories.sqlite3", JIME: "data/jime.db"}
@@ -28,6 +32,12 @@ SPEECH = {GODS: "speech.json", JIME: "narrator/settings.json"}
 SETTINGS = {
     GODS: {"settings.json", "speech.json", "game_mode.txt", "world.jpg"},
     JIME: {"narrator/settings.json", "jime3d/settings.json", "jime3d/calibration.json"},
+    HOGWARTS: {"location.json", "display.json", "table.json", "cards.json", "playlists.json"},
+}
+FOLDERS = {
+    GODS: ("maps", "voices"),
+    JIME: ("data", "narrator/egyeni", "voices", "samples", "tts-server/voices", "jime3d/impostors", "jime3d/thirdparty"),
+    HOGWARTS: ("backgrounds",),
 }
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 ART = IMAGES | {".json", ".glb", ".gltf", ".bin", ".obj", ".mtl", ".hdr", ".exr", ".npy"}
@@ -46,7 +56,7 @@ class Result:
 def _base(plugin, root):
     if plugin.id not in SUPPORTED:
         raise ValueError(plugin.id)
-    return plugin.path if plugin.id == JIME else root / "userdata" / GODS
+    return plugin.path if plugin.id == JIME else root / "userdata" / plugin.id
 
 
 def _allowed(game, name):
@@ -56,8 +66,10 @@ def _allowed(game, name):
     if any(not part or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
            for part in name.split("/")):
         return False
-    if name in SETTINGS[game] or name == DATABASE[game]:
+    if name in SETTINGS[game] or name == DATABASE.get(game):
         return True
+    if game == HOGWARTS:
+        return bool(re.fullmatch(r"backgrounds/(?:film/[1-7]-[1-4]|stills/[1-7]-[1-4]/[0-9a-f]{64})\.png", name))
     ext = Path(name).suffix.lower()
     if name.startswith("voices/"):
         return name.lower().endswith((".onnx", ".onnx.json"))
@@ -90,14 +102,34 @@ def _raise(error):
 
 
 def _inventory(game, base):
-    folders = ("maps", "voices") if game == GODS else (
-        "data", "narrator/egyeni", "voices", "samples", "tts-server/voices", "jime3d/impostors", "jime3d/thirdparty")
-    paths = [base / name for name in SETTINGS[game] | {DATABASE[game]}]
-    for folder in folders:
+    paths = [base / name for name in SETTINGS[game]]
+    if game in DATABASE:
+        paths.append(base / DATABASE[game])
+    for folder in FOLDERS[game]:
         paths.extend(_files(base / folder))
-    return {p.relative_to(base).as_posix(): p for p in paths
-            if _allowed(game, p.relative_to(base).as_posix()) and p.is_file() and not _link(p)
-            and p.resolve().is_relative_to(base.resolve())}
+    files = {}
+    resolved = base.resolve()
+    for path in paths:
+        name = path.relative_to(base).as_posix()
+        legacy = game == HOGWARTS and re.fullmatch(r"backgrounds/[1-7]-[1-4]\.png", name)
+        if not legacy and not _allowed(game, name):
+            continue
+        if not path.is_file() or _link(path) or not path.resolve().is_relative_to(resolved):
+            continue
+        if legacy:
+            # Old imports still work locally. Never resurrect the retired scenery downloads.
+            name = "backgrounds/film/" + path.name
+            if (base / name).exists():
+                continue
+            try:
+                with Image.open(path, formats=("PNG",)) as image:
+                    info = json.loads(image.info.get("credit", "{}"))
+                if not isinstance(info, dict) or info.get("local") is not True:
+                    continue
+            except (OSError, TypeError, ValueError, Image.DecompressionBombError):
+                continue
+        files[name] = path
+    return files
 
 
 def _json(path):
@@ -160,8 +192,48 @@ def _database(game, path, relocate):
                         db.execute(f"UPDATE {table} SET {column}=? WHERE {column}=?", (relocate(old), old))
 
 
+def _check_hogwarts(name, path):
+    """Only accept the plugin's own PNGs and portable settings, never executable plugin code."""
+    if name.endswith(".png"):
+        with Image.open(path, formats=("PNG",)) as image:
+            credit = json.loads(image.info.get("credit", "{}"))
+            if (image.size != (1920, 1440) or not isinstance(credit, dict)
+                    or not isinstance(credit.get("title"), str)):
+                raise ValueError(name)
+            image.verify()
+        return
+
+    def number(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if name == "location.json":
+        valid = type(data) is int and 0 <= data < 21
+    elif name == "cards.json":
+        valid = isinstance(data, list) and len(data) == 3 and all(
+            isinstance(pair, list) and len(pair) == 2 and all(number(n) for n in pair) for pair in data)
+    elif name == "playlists.json":
+        # Stored links are canonical playlist URLs, with no credentials or sharing parameters.
+        valid = isinstance(data, list) and all(
+            isinstance(row, dict) and set(row) == {"name", "url"}
+            and isinstance(row["name"], str) and isinstance(row["url"], str)
+            and re.fullmatch(r"https://(?:www\.youtube\.com/playlist\?list=[\w-]{2,128}|"
+                             r"open\.spotify\.com/playlist/[a-zA-Z0-9]{22})", row["url"], re.ASCII)
+            for row in data)
+    else:
+        valid = (isinstance(data, dict) and set(data) == {"zoom", "x", "y"}
+                 and all(number(n) for n in data.values()))
+    if not valid:
+        raise ValueError(name)
+
+
 def _prepare(game, base, files, stage, *, importing, plugin):
     """Rewrite references in temporary copies only. Archive paths are relative to the game's data root."""
+    if game == HOGWARTS:
+        for name, path in files.items():
+            _check_hogwarts(name, path)
+        return 0
+
     missing = set()
     external = {}
 
@@ -321,7 +393,7 @@ def _unpack(game, archive, stage, progress):
 def _publish(base, game, files, backups):
     """Keep conflicting local files together, including SQLite sidecars. Undo a partial publication."""
     names = list(files)
-    db = DATABASE[game]
+    db = DATABASE.get(game)
     if db in files:
         names.extend(db + ext for ext in ("-wal", "-shm", "-journal"))
     resolved = base.resolve()
