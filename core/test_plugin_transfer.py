@@ -36,7 +36,7 @@ class TransferTests(unittest.TestCase):
         imported = self.other / "userdata" / dst.id
         settings = {"location.json": 20, "cards.json": [[96, 72], [75, 75], [63.5, 88]],
                     "display.json": {"zoom": 90, "x": 0.1, "y": 0.2},
-                    "table.json": {"zoom": 110, "x": 0.4, "y": 0.3},
+                    "table.json": {"zoom": 110, "x": 0.4, "y": 0.3, "rotation": 270},
                     "playlists.json": [{"name": "Zene", "url": "https://www.youtube.com/playlist?list=PL123"}]}
         for name, value in settings.items():
             put(data / name, value)
@@ -75,7 +75,8 @@ class TransferTests(unittest.TestCase):
         _, dst = self.games("hogwarts-battle")
         original = put(self.other / "userdata" / dst.id / "location.json", 7)
         for name, value in (("clip/model.onnx", b"private"), ("backgrounds/film/2-3.png", b"broken"),
-                            ("playlists.json", b"{}"), ("cards.json", b"[]"), ("table.json", b"null")):
+                            ("playlists.json", b"{}"), ("cards.json", b"[]"), ("table.json", b"null"),
+                            ("table.json", b'{"zoom":100,"x":0,"y":0,"rotation":45}')):
             with self.subTest(name=name):
                 with zipfile.ZipFile(self.zip, "w") as z:
                     files = {"location.json": 1, name: len(value)}

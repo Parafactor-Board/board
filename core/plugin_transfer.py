@@ -221,8 +221,9 @@ def _check_hogwarts(name, path):
                              r"open\.spotify\.com/playlist/[a-zA-Z0-9]{22})", row["url"], re.ASCII)
             for row in data)
     else:
-        valid = (isinstance(data, dict) and set(data) == {"zoom", "x", "y"}
-                 and all(number(n) for n in data.values()))
+        valid = (isinstance(data, dict) and set(data) - {"rotation"} == {"zoom", "x", "y"}
+                 and all(number(n) for n in data.values())
+                 and type(data.get("rotation", 0)) is int and data.get("rotation", 0) in (0, 90, 180, 270))
     if not valid:
         raise ValueError(name)
 
