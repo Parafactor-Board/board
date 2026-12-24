@@ -104,6 +104,51 @@ class PluginsTest(unittest.TestCase):
         self.assertIsNone(found["none"].status)
         self.assertEqual(plugins.read_status(found["none"]), {})
 
+    def test_transfer_declaration(self):
+        actions = [{"label": "A", "run": "start.ps1"}]
+        files = ["settings.json", "deck/[0-9][0-9].txt", "rajz/kávézó.png"]
+        self.make("jo", {"name": "J", "actions": actions, "transfer": {"files": files, "settings": ["settings.json"]}})
+        self.make("nincs", {"name": "N", "actions": actions})
+        bad = [["a.json"], {"files": []}, {"files": ["../a.json"]}, {"files": ["/a.json"]}, {"files": ["C:/a.json"]},
+               {"files": ["a//b.json"]}, {"files": ["**/a.json"]}, {"files": ["a\\b.json"]}, {"files": [1]},
+               {"files": ["a.txt"], "settings": ["a.txt"]}, {"files": ["*.json"], "settings": ["*.json"]},
+               {"files": ["a.json"], "settings": ["b.json"]}]
+        for i, transfer in enumerate(bad):
+            self.make(f"rossz{i}", {"name": "R", "actions": actions, "transfer": transfer})
+        found = {p.path.name: p for p in plugins.discover(self.dir)}
+        self.assertTrue(found["jo"].ok, found["jo"].errors)
+        self.assertEqual(found["jo"].transfer, plugins.Transfer(tuple(files), ("settings.json",)))
+        self.assertTrue(found["nincs"].ok)
+        self.assertIsNone(found["nincs"].transfer)
+        for i, transfer in enumerate(bad):
+            with self.subTest(transfer=transfer):
+                self.assertFalse(found[f"rossz{i}"].ok)
+                self.assertIsNone(found[f"rossz{i}"].transfer)
+
+    def test_services_declaration(self):
+        actions = [{"label": "A", "run": "start.ps1"}]
+        key = {"id": "key", "label": {"hu": "API-kulcs", "en": "API key"}, "secret": True}
+        self.make("jo", {"name": "J", "actions": actions, "services": [
+            {"id": "openai", "name": "OpenAI", "fields": [key]},
+            {"id": "xtts", "fields": [{"id": "url", "default": "http://127.0.0.1:8020"}, key]}]})
+        bad = [{"id": "openai"}, [{"id": "openai", "fields": []}], [{"id": "Open AI", "fields": [key]}],
+               [{"id": "openai", "fields": [{"id": "../key"}]}], [{"id": "openai", "fields": [key, key]}],
+               [{"id": "openai", "fields": [key]}, {"id": "openai", "fields": [key]}],
+               [{"id": "openai", "fields": [{"id": "key", "secret": "igen"}]}],
+               [{"id": "openai", "fields": [{"id": "url", "default": 8020}]}], ["openai"]]
+        for i, declared in enumerate(bad):
+            self.make(f"rossz{i}", {"name": "R", "actions": actions, "services": declared})
+        found = {p.path.name: p for p in plugins.discover(self.dir)}
+        self.assertTrue(found["jo"].ok, found["jo"].errors)
+        secret = plugins.Field("key", "API-kulcs", secret=True)
+        self.assertEqual(found["jo"].services, [
+            plugins.Service("openai", "OpenAI", [secret]),
+            plugins.Service("xtts", "xtts", [plugins.Field("url", "url", "http://127.0.0.1:8020"), secret])])
+        for i, declared in enumerate(bad):
+            with self.subTest(services=declared):
+                self.assertFalse(found[f"rossz{i}"].ok)
+                self.assertEqual(found[f"rossz{i}"].services, [])
+
     def test_parse_status(self):
         text = json.dumps({"install": {"state": "ok", "text": "Telepítve: 1.3.0"}, "data": {"state": "warn"},
                            "bad": {"state": "valami", "text": "x"}, "junk": "szöveg"})

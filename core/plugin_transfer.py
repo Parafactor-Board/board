@@ -1,4 +1,8 @@
-"""Portable, data-only archives for companions. Never unpack into a live plugin."""
+"""Portable, data-only archives for companions. Never unpack into a live plugin.
+
+A plugin lists its own portable files in plugin.json ("transfer", see plugins.py); they live under
+userdata/<id>/. The three games below predate that and need database and speech handling of their own.
+"""
 
 import json
 import math
@@ -13,6 +17,7 @@ import zipfile
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
@@ -53,19 +58,38 @@ class Result:
     backup: Path | None = None
 
 
+def _rules(plugin):
+    """The plugin's own file list. The built-in games keep their special handling."""
+    return None if plugin.id in SUPPORTED else plugin.transfer
+
+
+def supported(plugin):
+    """Whether the card gets Export… and Import…. userdata/backups/ is ours, not a game's data folder."""
+    return plugin.id in SUPPORTED or bool(
+        plugin.transfer and re.fullmatch(r"[\w-]+", plugin.id, re.ASCII) and plugin.id != "backups")
+
+
 def _base(plugin, root):
-    if plugin.id not in SUPPORTED:
+    if not supported(plugin):
         raise ValueError(plugin.id)
     return plugin.path if plugin.id == JIME else root / "userdata" / plugin.id
 
 
-def _allowed(game, name):
+def _match(pattern, name):
+    """* ? [] never cross a folder, and letter case matters, as it does inside the archive."""
+    parts, wanted = name.split("/"), pattern.split("/")
+    return len(parts) == len(wanted) and all(fnmatchcase(part, want) for part, want in zip(parts, wanted))
+
+
+def _allowed(game, name, rules=None):
     """Only data paths we know how to create. Also reject Windows device names and aliases."""
     if not isinstance(name, str) or re.search(r'[\\:<>"|?*\x00-\x1f]', name):
         return False
     if any(not part or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
            for part in name.split("/")):
         return False
+    if rules is not None:
+        return name.casefold() != MANIFEST and any(_match(pattern, name) for pattern in rules.files)
     if name in SETTINGS[game] or name == DATABASE.get(game):
         return True
     if game == HOGWARTS:
@@ -101,18 +125,21 @@ def _raise(error):
     raise error
 
 
-def _inventory(game, base):
-    paths = [base / name for name in SETTINGS[game]]
-    if game in DATABASE:
-        paths.append(base / DATABASE[game])
-    for folder in FOLDERS[game]:
-        paths.extend(_files(base / folder))
+def _inventory(game, base, rules=None):
+    if rules is not None:
+        paths = [path for pattern in rules.files for path in base.glob(pattern)]
+    else:
+        paths = [base / name for name in SETTINGS[game]]
+        if game in DATABASE:
+            paths.append(base / DATABASE[game])
+        for folder in FOLDERS[game]:
+            paths.extend(_files(base / folder))
     files = {}
     resolved = base.resolve()
     for path in paths:
         name = path.relative_to(base).as_posix()
         legacy = game == HOGWARTS and re.fullmatch(r"backgrounds/[1-7]-[1-4]\.png", name)
-        if not legacy and not _allowed(game, name):
+        if not legacy and not _allowed(game, name, rules):
             continue
         if not path.is_file() or _link(path) or not path.resolve().is_relative_to(resolved):
             continue
@@ -228,8 +255,29 @@ def _check_hogwarts(name, path):
         raise ValueError(name)
 
 
+def _prepare_declared(rules, base, files, stage, importing):
+    """A broken picture must not reach a game that opens it at startup. Settings travel without secrets."""
+    for name, path in files.items():
+        if path.suffix.lower() in IMAGES:
+            try:
+                with Image.open(path) as image:
+                    image.verify()
+            except Exception as exc:   # Pillow raises SyntaxError and others besides OSError
+                raise ValueError(name) from exc
+    for name in rules.settings:
+        if name in files:
+            local = _json(base / name) if importing and (base / name).is_file() else {}
+            data = _settings(_json(files[name]), local)
+            files[name] = stage / name
+            _save(files[name], data)
+    return 0
+
+
 def _prepare(game, base, files, stage, *, importing, plugin):
     """Rewrite references in temporary copies only. Archive paths are relative to the game's data root."""
+    rules = _rules(plugin)
+    if rules is not None:
+        return _prepare_declared(rules, base, files, stage, importing)
     if game == HOGWARTS:
         for name, path in files.items():
             _check_hogwarts(name, path)
@@ -320,12 +368,12 @@ def _prepare(game, base, files, stage, *, importing, plugin):
 
 
 def export_data(plugin, root, destination, progress=lambda fraction: None):
-    game = plugin.id
+    game, rules = plugin.id, _rules(plugin)
     base = _base(plugin, root)
     destination = Path(destination)
     if destination.suffix.lower() != ".zip":
         raise ValueError(_("Válassz .zip fájlt."))
-    files = _inventory(game, base)
+    files = _inventory(game, base, rules)
     if not files:
         raise ValueError(_("Még nincs exportálható adat."))
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
@@ -336,7 +384,7 @@ def export_data(plugin, root, destination, progress=lambda fraction: None):
         archive = stage / "data.zip"
         with zipfile.ZipFile(archive, "w", allowZip64=True) as z:
             for name, path in files.items():
-                if not _allowed(game, name):
+                if not _allowed(game, name, rules):
                     raise ValueError(name)
                 method = zipfile.ZIP_STORED if path.suffix.lower() in IMAGES else zipfile.ZIP_DEFLATED
                 z.write(path, name, compress_type=method, compresslevel=1)
@@ -349,7 +397,7 @@ def export_data(plugin, root, destination, progress=lambda fraction: None):
     return Result(len(files), missing)
 
 
-def _unpack(game, archive, stage, progress):
+def _unpack(game, archive, stage, progress, rules=None):
     invalid = _("Sérült vagy ismeretlen adatcsomag.")
     with zipfile.ZipFile(archive) as z:
         if MANIFEST not in z.namelist() or z.getinfo(MANIFEST).file_size > 8 * 1024 * 1024:
@@ -365,7 +413,7 @@ def _unpack(game, archive, stage, progress):
                 or len(sizes) + 1 != len(z.infolist()) or len({n.casefold() for n in sizes}) != len(sizes)):
             raise ValueError(invalid)
         for name, size in sizes.items():
-            if not _allowed(game, name):
+            if not _allowed(game, name, rules):
                 raise ValueError(invalid)
             try:
                 entry = z.getinfo(name)
@@ -437,7 +485,7 @@ def import_data(plugin, root, archive, progress=lambda fraction: None):
     with tempfile.TemporaryDirectory(dir=userdata) as tmp:
         stage = Path(tmp)
         try:
-            files, missing = _unpack(plugin.id, archive, stage, progress)
+            files, missing = _unpack(plugin.id, archive, stage, progress, _rules(plugin))
         except (zipfile.BadZipFile, json.JSONDecodeError) as exc:
             raise ValueError(_("Sérült vagy ismeretlen adatcsomag.")) from exc
         _prepare(plugin.id, base, files, stage, importing=True, plugin=plugin)

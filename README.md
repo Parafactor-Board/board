@@ -53,7 +53,20 @@ The ZIP contains game data and plugin preferences, not the plugin itself. For Sl
 
 For [Hogwarts Battle](https://github.com/Parafactor-Board/hogwarts-battle), the ZIP includes the selected backgrounds, local gallery, last location, card sizes, both board views and saved playlist links. The original images are not needed on the new computer. The AI model cache and previous backups stay on the original computer.
 
+Any other game gets the two buttons when its `plugin.json` lists its portable files in `transfer` (see Installing a game); the launcher needs no change for it. This needs launcher 26.12.24001 or later on both computers.
+
 Keep archives private and only import ones you trust. They can contain scans, game material and voice recordings. Passwords, API keys and the launcher's display settings stay on the original computer.
+
+## Keys and addresses of external services
+
+**Services…** at the bottom of the launcher lists the external services the installed games can use (speech, AI): an API key, a server address, a region. Each service appears once, with the games that use it, so one OpenAI key serves every game. A game only reads these values; which service it uses and how (voice, speed, consent) is still set in the game.
+
+- An empty address or region means the default shown in grey. An empty key field keeps the saved key; **Clear** removes it.
+- The values are saved to `userdata/services.json` in the data folder. This is a plain, readable file, not an operating system keyring, so it works the same on every system: protect it like the rest of the data folder, and leave it out of anything you share.
+- **Export…** writes the addresses and, only if you agree, the keys to a JSON file for another computer; **Import…** reads such a file and replaces the values it names. A file with keys is as sensitive as the keys: delete it after the import.
+- A game's own **Export…** archive never contains these values.
+
+The list comes from the games' `plugin.json` (`services`, see Installing a game). Games released before this window keep their own key settings until they are updated.
 
 ## Layout
 
@@ -63,6 +76,7 @@ Keep archives private and only import ones you trust. They can contain scans, ga
 | `core/launcher.py` | the launcher window (CustomTkinter) |
 | `core/plugins.py` | plugin discovery, manifest validation, launching |
 | `core/plugin_transfer.py` | export and import of per-game data archives |
+| `core/services.py` | the shared keys and addresses of external services, and their window |
 | `core/updater.py` | versions, GitHub Releases, downloading and installing updates |
 | `core/config.json` | name, logo, language, appearance and update sources |
 | `core/setup.ps1`, `core/requirements.txt` | first-start setup: Python 3.12, `.venv`, the launcher's packages |
@@ -97,12 +111,45 @@ Copy the game's folder into `plugins/`. Folders starting with `.` or `_` are ign
 | `description` | no | card text |
 | `icon` | no | an image in the plugin folder; a missing icon is not an error |
 | `status` | no | a script in the plugin folder that prints `{"<action id>": {"state": "ok" \| "warn" \| "error", "text": "..."}}` as JSON; the text is shown under the action's button (green, orange, red) |
+| `transfer` | no | the data files **Export…** and **Import…** may move to another computer, see below |
+| `services` | no | the external services the game can use; their keys and addresses are entered in the launcher's **Services…** window, see below |
 | `repo` | no | GitHub `owner/name` the plugin is updated from |
 | `version` | no | `YY.MM.DDBBB`, written by `release.ps1` |
 
 `run` can be `.ps1` (PowerShell, `-ExecutionPolicy Bypass`), `.py` (the shared `.venv` Python), `.cmd`/`.bat` or `.exe`. Neither `run` nor `icon` may point outside the plugin folder.
 
 A `requirements.txt` next to `plugin.json` lists the plugin's Python packages. Before an action starts, the launcher compares it with the copy saved at the last install (`.venv/plugin-<id>-requirements.txt`); if they differ, `pip install -r` runs first in the action's console.
+
+`transfer` makes the card show **Export…** and **Import…** (see Moving game data to another computer). The plugin keeps its data under `userdata/<id>/` in the launcher's data folder (`KERET_ROOT`) and lists what is worth moving:
+
+```json
+"transfer": {
+  "files": ["settings.json", "campaign.json", "deck/[0-9][0-9].txt", "maps/*.png"],
+  "settings": ["settings.json"]
+}
+```
+
+- `files`: paths relative to `userdata/<id>/`, with `/` between folders. `*`, `?` and `[...]` match within one folder and letter case matters; there is no `**`. Only files matching a pattern are exported, and an archive holding anything else is refused on import, so list data only, never something the plugin would run.
+- `settings` (optional): the JSON files among `files` (exact names ending in `.json`) that hold preferences. Values whose key is `key`, `api_key`, `apikey`, `token`, `password`, `secret` or `authorization` are left out of the archive, and the importing computer keeps its own ones for the same `url`.
+- Pictures (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`) must open as images on both sides. Replaced files are backed up under `userdata/backups/`.
+- A broken `transfer` is shown as an error on the card. The plugin `id` may only contain letters, digits, `_` and `-`.
+
+`services` lists the external services a game can use, so their keys and addresses are entered once in the launcher (see Keys and addresses of external services) instead of in every game. A new game or a new provider needs no change in the launcher:
+
+```json
+"services": [
+  {"id": "openai", "name": "OpenAI", "fields": [
+    {"id": "key", "label": {"hu": "API-kulcs", "en": "API key"}, "secret": true}]},
+  {"id": "xtts", "name": "XTTS", "fields": [
+    {"id": "url", "label": {"hu": "Szervercím", "en": "Server address"}, "default": "http://127.0.0.1:8020"},
+    {"id": "key", "label": {"hu": "Kulcs (nem kötelező)", "en": "Key (optional)"}, "secret": true}]}
+]
+```
+
+- A service `id` and a field `id` are lower-case letters, digits, `_` and `-`. Games naming the same service `id` share one entry, so use the common ones where they fit: `openai`, `elevenlabs`, `azure`, `google`, `xtts`, `openai_compat`. The first game to name a field decides its label and default; other games only add fields.
+- `fields`: `label` (a string or a per-language object), `default` (shown in grey; what the game uses while the field is empty) and `secret` (typed masked, never shown again, and exported only on request). A field with the `id` `url` must be an `http(s)` address without a password or parameters.
+- The game reads the values itself from `userdata/services.json` under `KERET_ROOT`: `{"openai": {"key": "..."}, "xtts": {"url": "..."}}`. A missing file, service or field means "not set": use your default or tell the player to open **Services…**. Read the file when the value is needed, as it can change while the game runs. Do not copy the values into the game's own settings, saves, command lines or logs.
+- A broken `services` is shown as an error on the card.
 
 The `status` script runs without a window in the background (30 s limit) when the list is drawn or refreshed, and again when an action started from the card ends, so e.g. a finished installer turns its line green. It gets the same environment as the actions.
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from PIL import Image, PngImagePlugin
 
 import plugin_transfer as transfer
-from plugins import Plugin
+from plugins import Plugin, Transfer
 
 
 def put(path, value):
@@ -29,6 +29,59 @@ class TransferTests(unittest.TestCase):
 
     def games(self, game):
         return (Plugin(game, root / "plugins" / game) for root in (self.root, self.other))
+
+    def test_plugin_declared_files_need_no_framework_support(self):
+        rules = Transfer(("settings.json", "*.json", "deck/[0-9][0-9].txt", "rajz/kávézó.png"), ("settings.json",))
+        src, dst = (Plugin("uj-jatek", root / "plugins" / "uj-jatek", transfer=rules)
+                    for root in (self.root, self.other))
+        self.assertTrue(transfer.supported(src))
+        self.assertFalse(transfer.supported(Plugin("uj-jatek", src.path)))
+        self.assertFalse(transfer.supported(Plugin("backups", src.path, transfer=rules)))
+        self.assertFalse(transfer.supported(Plugin("../kint", src.path, transfer=rules)))
+        data = self.root / "userdata" / src.id
+        imported = self.other / "userdata" / dst.id
+        put(data / "settings.json", {"voice": True, "speech": {"url": "http://example.org", "key": "hidden"}})
+        put(data / "save.json", {"week": 3})
+        put(data / "deck/01.txt", "kérdés|válasz")
+        (data / "rajz").mkdir()
+        Image.new("RGB", (8, 8), "navy").save(data / "rajz/kávézó.png")
+        for name in ("deck/jegyzet.txt", "deck/001.txt", "deck/02.txt/x.txt", "scans/01.png", "rajz/más.png",
+                     "rajz/alsó/kávézó.png", "board.json", "companion.py"):
+            put(data / name, "excluded")
+        put(imported / "deck/01.txt", "old")
+        put(imported / "scans/01.png", "keep")
+        put(imported / "settings.json", {"speech": {"url": "http://example.org", "key": "local"}})
+        expected = {"settings.json", "save.json", "deck/01.txt", "rajz/kávézó.png"}
+        result = transfer.export_data(src, self.root, self.zip)
+        self.assertEqual((result.count, result.missing), (len(expected), 0))
+        with zipfile.ZipFile(self.zip) as z:
+            self.assertEqual(set(z.namelist()), expected | {"board.json"})
+            self.assertNotIn(b"hidden", z.read("settings.json"))
+        result = transfer.import_data(dst, self.other, self.zip)
+        self.assertEqual((result.backup / "deck/01.txt").read_text(), "old")
+        self.assertEqual((imported / "deck/01.txt").read_text(encoding="utf-8"), "kérdés|válasz")
+        self.assertEqual((imported / "scans/01.png").read_text(), "keep")
+        self.assertEqual((imported / "rajz/kávézó.png").read_bytes(), (data / "rajz/kávézó.png").read_bytes())
+        self.assertEqual(transfer._json(imported / "save.json"), {"week": 3})
+        self.assertEqual(transfer._json(imported / "settings.json"),
+                         {"voice": True, "speech": {"url": "http://example.org", "key": "local"}})
+        self.assertEqual(transfer.export_data(dst, self.other, self.zip).count, len(expected))
+
+    def test_plugin_declared_archive_cannot_add_other_files(self):
+        dst = Plugin("uj-jatek", self.other / "plugins" / "uj-jatek",
+                     transfer=Transfer(("deck/[0-9][0-9].txt", "rajz/*.png")))
+        original = put(self.other / "userdata" / dst.id / "deck/01.txt", "old")
+        for name, value in (("deck/companion.py", b"code"), ("deck/mely/02.txt", b"deep"), ("../02.txt", b"out"),
+                            ("Deck/02.txt", b"case"), ("rajz/a.png", b"broken"), ("settings.json", b"{}")):
+            with self.subTest(name=name):
+                with zipfile.ZipFile(self.zip, "w") as z:
+                    files = {"deck/01.txt": 3, name: len(value)}
+                    z.writestr("board.json", json.dumps(dict(format=transfer.FORMAT, plugin=dst.id, files=files)))
+                    z.writestr("deck/01.txt", b"new")
+                    z.writestr(name, value)
+                with self.assertRaises(ValueError):
+                    transfer.import_data(dst, self.other, self.zip)
+                self.assertEqual(original.read_text(), "old")
 
     def test_hogwarts_gallery_settings_and_backup(self):
         src, dst = self.games("hogwarts-battle")

@@ -5,12 +5,17 @@ A broken manifest does not stop the launcher; the plugin is listed with its erro
 name, description and an action's label may be a string or {"hu": ..., "en": ...} (i18n.pick).
 "status" (optional): a script that prints {"<action id>": {"state": "ok" | "warn" | "error", "text": "..."}} as JSON;
 the launcher shows the text under the action's button (read_status).
+"transfer" (optional): {"files": [...], "settings": [...]}, the data under userdata/<id>/ that Export… and Import…
+on the card may move to another computer (plugin_transfer.py), so a new game needs no change in the framework.
+"services" (optional): the external services the game uses, [{"id", "name", "fields": [{"id", "label", "default",
+"secret"}]}]; the launcher's Services window asks for their keys and addresses once for every game (services.py).
 requirements.txt (optional) in the plugin folder: its Python packages, installed into the shared .venv before an
 action starts whenever the list changed or a listed package is missing (plugin_env.py).
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -60,6 +65,27 @@ class Action:
 
 
 @dataclass
+class Transfer:
+    files: tuple           # '/'-separated patterns under userdata/<id>/; * ? [] stay within one folder
+    settings: tuple = ()   # the JSON files among them that travel without keys and passwords
+
+
+@dataclass
+class Field:
+    id: str                # "key", "url", "region", …; "url" must be an http(s) address
+    label: str
+    default: str = ""      # what the plugin uses while the field is empty
+    secret: bool = False   # typed masked, and left out of an export unless asked for
+
+
+@dataclass
+class Service:
+    id: str                # plugins naming the same id share one entry, e.g. "openai"
+    name: str
+    fields: list = field(default_factory=list)
+
+
+@dataclass
 class Plugin:
     id: str
     path: Path
@@ -69,6 +95,8 @@ class Plugin:
     version: str = ""
     repo: str = ""            # GitHub owner/name, the source of updates
     status: Path | None = None   # script reporting the state of the actions
+    transfer: Transfer | None = None   # the data files Export… and Import… may move
+    services: list = field(default_factory=list)   # external services whose keys and addresses the launcher keeps
     actions: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
@@ -115,6 +143,49 @@ def _inside(folder, rel):
     return p
 
 
+def _transfer(raw):
+    """The manifest's "transfer" as a Transfer, or None if it could name anything outside userdata/<id>/."""
+    if not isinstance(raw, dict):
+        return None
+    files, settings = raw.get("files"), raw.get("settings", [])
+    if not isinstance(files, list) or not files or not isinstance(settings, list):
+        return None
+    for pattern in files:
+        if (not isinstance(pattern, str) or re.search(r'[\\:<>"|\x00-\x1f]', pattern) or "**" in pattern
+                or any(part in ("", ".", "..") for part in pattern.split("/"))):
+            return None
+    if any(name not in files or re.search(r"[*?\[]", name) or not name.lower().endswith(".json")
+           for name in settings):
+        return None
+    return Transfer(tuple(files), tuple(settings))
+
+
+def _services(raw):
+    """The manifest's "services" as [Service], or None if an id could not name an entry of services.json."""
+    if not isinstance(raw, list):
+        return None
+    found = []
+    for item in raw:
+        fields = item.get("fields") if isinstance(item, dict) else None
+        if not isinstance(fields, list) or not fields or not _service_id(item.get("id")):
+            return None
+        service = Service(item["id"], i18n.pick(item.get("name")) or item["id"])
+        for f in fields:
+            if (not isinstance(f, dict) or not _service_id(f.get("id")) or not isinstance(f.get("default", ""), str)
+                    or type(f.get("secret", False)) is not bool):
+                return None
+            service.fields.append(Field(f["id"], i18n.pick(f.get("label")) or f["id"], f.get("default", ""),
+                                        f.get("secret", False)))
+        if len({f.id for f in service.fields}) != len(fields):
+            return None
+        found.append(service)
+    return found if len({s.id for s in found}) == len(found) else None
+
+
+def _service_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", value) is not None
+
+
 def load_plugin(folder):
     folder = Path(folder)
     plugin = Plugin(id=folder.name, path=folder, name=folder.name)
@@ -145,6 +216,16 @@ def load_plugin(folder):
         if plugin.status is None or plugin.status.suffix.lower() not in RUNNABLE:
             plugin.errors.append(_("állapot: nem futtatható a plugin mappájában: {run}").format(run=data["status"]))
             plugin.status = None
+    if "transfer" in data:
+        plugin.transfer = _transfer(data["transfer"])
+        if plugin.transfer is None:
+            plugin.errors.append(_("hibás adatátviteli leírás (transfer)"))
+    if "services" in data:
+        found = _services(data["services"])
+        if found is None:
+            plugin.errors.append(_("hibás szolgáltatásleírás (services)"))
+        else:
+            plugin.services = found
 
     actions = data.get("actions")
     if not isinstance(actions, list) or not actions:

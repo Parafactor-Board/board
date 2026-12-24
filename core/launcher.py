@@ -19,6 +19,7 @@ from PIL import Image
 import i18n
 import plugin_transfer
 import plugins
+import services
 import table_screen
 import updater
 from i18n import LANGUAGES, _
@@ -133,7 +134,7 @@ class Launcher:
 
         root.title(self.cfg["name"])
         root.geometry("1040x620")
-        root.minsize(720, 420)
+        root.minsize(760, 420)   # the bottom row of buttons fits in every language
         root.bind("<F5>", lambda e: self.refresh())
         root.protocol("WM_DELETE_WINDOW", lambda: None if self.transferring else root.destroy())
         self.build()
@@ -170,6 +171,9 @@ class Launcher:
         screen = _("Asztali kijelző…")
         ctk.CTkButton(controls, text=screen, width=text_width(screen),
                       command=self.open_table_screen).pack(side="right", padx=(0, 8))
+        keys = _("Szolgáltatások…")
+        ctk.CTkButton(controls, text=keys, width=text_width(keys),
+                      command=self.open_services).pack(side="right", padx=(0, 8))
 
         self.body = ctk.CTkFrame(self.root, fg_color="transparent")
         self.body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 8))
@@ -187,6 +191,12 @@ class Launcher:
                                   if value else _("Asztali kijelző törölve."))
         table_screen.TableScreenDialog(self.root, self.cfg.get("table_screen"), changed,
                                        icon=APP_ICON if APP_ICON.is_file() else None)
+
+    def open_services(self):
+        """The keys and addresses every installed game shares; the games read them when they need them."""
+        services.ServicesDialog(self.root, plugins.ROOT, self.found,
+                                lambda: self.status.configure(text=_("Szolgáltatások mentve.")),
+                                icon=APP_ICON if APP_ICON.is_file() else None)
 
     def set_language(self, code):
         """Saved to config.json; the games started from now on get it as KERET_LANG."""
@@ -263,7 +273,7 @@ class Launcher:
         title = ctk.CTkLabel(card, text=p.name, font=ctk.CTkFont(size=17, weight="bold"), anchor="w",
                              justify="left", text_color=None if p.ok else DIM_FG)
         title.grid(row=0, column=1, sticky="ew", padx=(0, 12), pady=(12, 0))
-        if p.ok and p.id in plugin_transfer.SUPPORTED:
+        if p.ok and plugin_transfer.supported(p):
             transfer = ctk.CTkFrame(card, fg_color="transparent")
             transfer.grid(row=0, column=2, sticky="ne", padx=(0, 12), pady=(10, 0))
             for importing, label in ((False, _("Export…")), (True, _("Import…"))):
